@@ -1,5 +1,8 @@
 #!/bin/bash
 
+# Ens situem a la carpeta de l'instal·lador perquè funcione des de qualsevol lloc
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+
 source install_variables.conf
 
 ######################################################################
@@ -10,7 +13,54 @@ fnc_copia_fitxers() {
 
 	echo "📁 Copiant fitxers a $DESTI_FINAL..."
 
-	
+	ORIGEN_ABS="$(cd "$ORIGEN" && pwd)"
+	mkdir -p "$DESTI_FINAL"
+	DESTI_ABS="$(cd "$DESTI_FINAL" && pwd)"
+
+	if [[ "$ORIGEN_ABS" == "$DESTI_ABS" ]]; then
+		echo "ℹ️  L'origen ja és $DESTI_FINAL: no cal copiar"
+	else
+		# Exclusions: fitxers que no s'instal·len + configuració a conservar
+		local excl=() f
+		set -f
+		for f in $EXCLOURE; do excl+=(--exclude="$f"); done
+		for f in $CONSERVAR; do excl+=(--exclude="./$f"); done
+		set +f
+
+		# 1. Codi: se sobreescriu sempre
+		tar -C "$ORIGEN_ABS" "${excl[@]}" -cf - . | tar -C "$DESTI_ABS" -xf - || {
+			echo "❌ Error copiant els fitxers"
+			exit 1
+		}
+
+		# 2. Configuració i base de dades: només si no existeixen
+		for f in $CONSERVAR; do
+			if [[ -e "$ORIGEN_ABS/$f" && ! -e "$DESTI_ABS/$f" ]]; then
+				mkdir -p "$(dirname "$DESTI_ABS/$f")"
+				cp -a "$ORIGEN_ABS/$f" "$DESTI_ABS/$f"
+				echo "   + $f"
+			elif [[ -e "$DESTI_ABS/$f" ]]; then
+				echo "   = $f (es conserva la que ja hi havia)"
+			fi
+		done
+	fi
+
+	### Propietari i permisos
+	local propietari="$USUARI"
+	if ! id "$propietari" &>/dev/null; then
+		propietari="${SUDO_USER:-root}"
+		echo "⚠️  L'usuari '$USUARI' no existeix: s'usa '$propietari'"
+	fi
+	chown -R "$propietari": "$DESTI_FINAL"
+	chmod -R u+rwX,go+rX "$DESTI_FINAL"
+
+	# Executables: scripts, sistema i pàgines CGI
+	find "$DESTI_FINAL/scripts" "$DESTI_FINAL/system" -type f ! -name '*.conf' ! -name '*.db' ! -name '*.css' \
+		! -name '*.tar.gz' -exec chmod 755 {} +
+	find "$DESTI_FINAL/cgi-bin" -type f -name '*.cgi' -exec chmod 755 {} +
+	chmod 755 "$DESTI_FINAL/install/install_jsb"
+
+	echo "✅ Fitxers copiats"
 }
 
 fnc_instala_aplicacions() {
@@ -36,34 +86,86 @@ fnc_instala_aplicacions() {
 
 	### instal·lar aplicacions
 
-	echo "⚙️ instal·lar aplicacions"
+	echo "⚙️ instal·lar aplicacions: $APPS"
 
 	apt update
+	DEBIAN_FRONTEND=noninteractive apt install -y $APPS || {
+		echo "❌ Error instal·lant les aplicacions"
+		exit 1
+	}
 
+	echo "✅ Aplicacions instal·lades"
+}
+
+fnc_instala_web() {
+	### Interfície web a Apache
+	echo "🌐 Configurant la interfície web a Apache (port $APACHE_PORT)..."
+
+	if ! command -v a2ensite >/dev/null; then
+		echo "❌ Apache no està instal·lat. Executa primer: $0 -a"
+		exit 1
+	fi
+
+	sed -e "s|APACHE_IP_PORT|*:$APACHE_PORT|" \
+		-e "s|APACHE_RUTA_CGI_BIN|$APACHE_RUTA_CGI_BIN|g" \
+		"$APACHE_SITE_SOURCE" > "$APACHE_SITE_DEST"
+
+	grep -q "^Listen $APACHE_PORT\$" /etc/apache2/ports.conf || echo "Listen $APACHE_PORT" >> /etc/apache2/ports.conf
+
+	a2enmod -q $MODULS
+	a2ensite -q "$(basename "$APACHE_SITE_DEST" .conf)"
+
+	if ! apache2ctl configtest 2>/dev/null; then
+		apache2ctl configtest
+		echo "❌ La configuració d'Apache té errors"
+		exit 1
+	fi
+	systemctl enable --now apache2 >/dev/null 2>&1
+	systemctl restart apache2
+
+	echo "✅ Interfície web activa: http://localhost:$APACHE_PORT/jsbach/main/main.cgi"
 }
 
 fnc_instala_servei() {
 	### activar JSBach
 	echo "✅ Activant JSBach..."
 
-	
+	# El servei apunta a la carpeta on s'ha instal·lat
+	sed "s|/usr/local/JSBach|$DESTI_FINAL|g" "$SERVICE_SOURCE" > "$SERVICE_DEST"
+	chmod 644 "$SERVICE_DEST"
+	chown root:root "$SERVICE_DEST"
+
+	systemctl daemon-reload
+	systemctl enable jsbach_srv >/dev/null 2>&1
+	systemctl restart jsbach_srv
+
+	if systemctl is-active --quiet jsbach_srv; then
+		echo "✅ Servei jsbach_srv en marxa (port 1234)"
+	else
+		echo "❌ El servei jsbach_srv no ha arrancat. Revisa: journalctl -u jsbach_srv"
+		exit 1
+	fi
+
+	fnc_instala_web
 }
 
 ######################################################################
 ###  Main
 ######################################################################
 
-if [[ "$EUID" -ne 0 ]]; then
-	echo "Aquest script s'ha d'executar com a root" >&2
+if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w)$ ) ]]; then
+	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w ])" >&2
 	exit 1
 fi
 
-# si no hi ha arguments ho fat tot
+# si no hi ha arguments ho fa tot
 if [ $# -lt 1 ]; then
 	fnc_copia_fitxers
 	fnc_instala_aplicacions
 	fnc_instala_servei
-	exit 1
+	echo
+	echo "🎉 JSBach instal·lat"
+	exit 0
 fi
 
 OPCIO_1=$1
@@ -80,9 +182,13 @@ case "$OPCIO_1" in
 -s)
 	fnc_instala_servei
 	;;
+-w)
+	fnc_instala_web
+	;;
 *)
 	echo "-f sols instal·la els fitxer"
 	echo "-a sols instal·la les aplicacion amb apt"
-	echo "-s sols instal·la i arranca el servei jsbach_srv"
+	echo "-s sols instal·la i arranca el servei jsbach_srv i la interfície web"
+	echo "-w sols configura la interfície web a Apache"
 	;;
 esac
