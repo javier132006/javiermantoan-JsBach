@@ -97,6 +97,71 @@ fnc_instala_aplicacions() {
 	echo "✅ Aplicacions instal·lades"
 }
 
+fnc_inicialitza_dades() (
+	### Base de dades i configuració pròpies d'aquest equip.
+	### Només es creen si no existeixen: una reinstal·lació conserva les que hi ha.
+	### (subshell: variables.conf no trepitja les variables de l'instal·lador)
+	echo "🗄️  Preparant la base de dades i la configuració d'aquest equip..."
+
+	source "$DESTI_FINAL/scripts/utils/variables.conf"
+	local fitxer_bd="$DIR_BD/$BD" conf_wan="$DIR_WAN/wan.conf" i n wan=""
+
+	if ! command -v sqlite3 >/dev/null; then
+		echo "❌ Falta sqlite3. Executa primer: $0 -a"
+		exit 1
+	fi
+
+	# Targetes Ethernet físiques (sense lo, Wi-Fi ni interfícies virtuals com br0)
+	local fisiques=()
+	for i in /sys/class/net/*; do
+		n="$(basename "$i")"
+		[[ -e "$i/device" && ! -d "$i/wireless" ]] && fisiques+=("$n")
+	done
+	if [[ ${#fisiques[@]} -eq 0 ]]; then
+		echo "⚠️  No s'ha trobat cap targeta Ethernet en aquest equip"
+	fi
+
+	### WAN: la interfície que ara té sortida a Internet
+	if [[ -s "$conf_wan" ]]; then
+		wan="$(sed -n 's/^WAN_INT=//p' "$conf_wan")"
+		echo "   = WAN: es conserva la configuració que hi havia ($wan)"
+	else
+		wan="$(ip route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
+		if [[ -z "$wan" || " ${fisiques[*]} " != *" $wan "* ]]; then
+			# Sense ruta per defecte per Ethernet: la primera targeta amb cable connectat
+			wan=""
+			for n in "${fisiques[@]}"; do
+				[[ "$(cat "/sys/class/net/$n/carrier" 2>/dev/null)" == "1" ]] && { wan="$n"; break; }
+			done
+			[[ -z "$wan" ]] && wan="${fisiques[0]}"
+		fi
+		printf 'WAN_MODE=dhcp\nWAN_INT=%s\n' "$wan" > "$conf_wan"
+		chmod 644 "$conf_wan"
+		if [[ -n "$wan" ]]; then
+			echo "   + WAN: $wan (DHCP)"
+		else
+			echo "   ⚠️  WAN sense interfície: tria-la a la web abans d'iniciar"
+		fi
+	fi
+
+	### Base de dades neta: taules, VLAN per defecte i ports detectats
+	if [[ -s "$fitxer_bd" ]]; then
+		echo "   = Base de dades: es conserva la que hi havia"
+	else
+		source "$DIR_BD/lan_bd"
+		fnc_lan_inici_bd || { echo "❌ No s'ha pogut crear la base de dades"; exit 1; }
+		for n in "${fisiques[@]}"; do
+			[[ "$n" == "$wan" ]] && continue
+			sqlite3 "$fitxer_bd" "INSERT OR IGNORE INTO bridge_ports (interface,vlan_untag,vlans_tag) VALUES ('$n',1,'0');"
+			echo "   + Port del bridge: $n (VLAN 1 sense etiqueta)"
+		done
+		chmod 644 "$fitxer_bd"
+		echo "   + Base de dades creada amb les VLAN 1 (Admin) i 2 (DMZ)"
+	fi
+
+	echo "✅ Dades de l'equip preparades (no s'activa res fins que ho inicies)"
+)
+
 fnc_instala_web() {
 	### Interfície web a Apache
 	echo "🌐 Configurant la interfície web a Apache (port $APACHE_PORT)..."
@@ -188,8 +253,8 @@ fnc_instala_servei() {
 ###  Main
 ######################################################################
 
-if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w|u)$ ) ]]; then
-	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w | -u ])" >&2
+if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w|u|d)$ ) ]]; then
+	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w | -u | -d ])" >&2
 	exit 1
 fi
 
@@ -197,6 +262,7 @@ fi
 if [ $# -lt 1 ]; then
 	fnc_copia_fitxers
 	fnc_instala_aplicacions
+	fnc_inicialitza_dades || exit 1
 	fnc_instala_servei
 	echo
 	echo "🎉 JSBach instal·lat"
@@ -223,11 +289,15 @@ case "$OPCIO_1" in
 -u)
 	fnc_usuari_web "$1"
 	;;
+-d)
+	fnc_inicialitza_dades
+	;;
 *)
 	echo "-f sols instal·la els fitxer"
 	echo "-a sols instal·la les aplicacion amb apt"
 	echo "-s sols instal·la i arranca el servei jsbach_srv i la interfície web"
 	echo "-w sols configura la interfície web a Apache"
+	echo "-d sols crea la base de dades i la configuració WAN d'aquest equip (si no existeixen)"
 	echo "-u [usuari] crea un usuari de la web o en canvia la contrasenya (per defecte: $APACHE_USUARI_WEB)"
 	;;
 esac

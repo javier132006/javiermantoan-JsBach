@@ -1,0 +1,3 @@
+# Dades pròpies de cada equip: les crea install_jsb la primera vegada
+scripts/bd/jsbach.db
+scripts/wan/wan.conf
