@@ -16,6 +16,7 @@
   --led-off: #C8432E;
   --led-na: #D19A1A;
   --rail-text: #C7D3D2;
+  --presa: #1C2B2F;       /* toma de red */
   --ok-fons: #E2F1E7;
   --err-fons: #F8E4DF;
   --info-fons: #E3EEF0;
@@ -33,6 +34,7 @@
     --petroli: #4FA3B1;
     --petroli-2: #6BB7C3;
     --rail-text: #A9BAB9;
+    --presa: #5E7377;
     --ok-fons: #1B3326;
     --err-fons: #3A211C;
     --info-fons: #1B2E33;
@@ -110,15 +112,19 @@ code, .mono { font-family: var(--mono); font-size: .92em; }
 .badge.na .led { background: var(--led-na); }
 
 /* ---------- Topología (elemento principal del panel) ---------- */
-.topologia {
-  display: grid;
-  grid-template-columns: minmax(0,.8fr) 40px minmax(0,1fr) 40px minmax(0,1fr) 40px minmax(0,1.2fr);
-  align-items: stretch;
+.mapa {
+  position: relative;
   background: var(--placa);
   border: 1px solid var(--linia);
   border-radius: 10px;
   padding: 22px;
   margin-bottom: 28px;
+}
+.topologia {
+  position: relative; z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0,.8fr) 40px minmax(0,1fr) 40px minmax(0,1fr) 40px minmax(0,1.2fr);
+  align-items: stretch;
 }
 .node {
   border: 1.5px solid var(--linia); border-radius: 8px; padding: 14px;
@@ -138,6 +144,57 @@ a.node:hover { border-color: var(--petroli); }
   background: var(--led-on); animation: paquet 1.8s linear infinite;
 }
 @keyframes paquet { from { left: 0; } to { left: calc(100% - 7px); } }
+
+/* Xarxa interna: el bridge s'obre en VLANs i de cada VLAN pengen els seus ports */
+.xarxa-interna {
+  position: relative; z-index: 1;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  gap: 18px; margin-top: 56px; align-items: start;
+}
+.vlan-node {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  border: 1.5px solid var(--linia); border-radius: 8px; padding: 11px 12px;
+  background: var(--carcasa); color: inherit; text-decoration: none;
+}
+a.vlan-node:hover { border-color: var(--petroli); }
+.vlan-node .vid { margin-right: 8px; }
+.vlan-node.on { border-color: color-mix(in srgb, var(--led-on) 60%, var(--linia)); }
+.vlan-node.buit { border-style: dashed; background: transparent; }
+.vlan-ports {
+  display: flex; flex-direction: column; gap: 8px;
+  margin-left: 18px; padding: 12px 0 2px 14px;
+  border-left: 2px solid var(--linia);
+}
+.port-mapa {
+  position: relative;
+  display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center;
+  padding: 6px 10px; border: 1.5px solid var(--linia); border-radius: 6px;
+  background: var(--placa); color: inherit; text-decoration: none;
+}
+.port-mapa::before {
+  content: ""; position: absolute; left: -16px; top: 50%; width: 14px; height: 2px; background: var(--linia);
+}
+.port-mapa:hover { border-color: var(--petroli); }
+.port-mapa.tag { border-style: dashed; }
+.port-mapa.falta { background: var(--err-fons); border-color: color-mix(in srgb, var(--led-off) 55%, var(--linia)); }
+.port-mapa .presa { grid-row: span 2; width: 26px; height: 20px; }
+.port-mapa .port-nom { font-size: .85rem; overflow-wrap: anywhere; }
+.port-rol { font-size: .72rem; color: var(--tinta-2); }
+.sense-ports { font-size: .82rem; color: var(--tinta-2); }
+
+.llegenda {
+  position: relative; z-index: 1;
+  display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 20px 0 0;
+  font-size: .8rem; color: var(--tinta-2);
+}
+.llegenda > span { display: inline-flex; align-items: center; gap: 7px; }
+.mostra { display: inline-block; width: 18px; height: 12px; border: 1.5px solid var(--tinta-2); border-radius: 3px; }
+.mostra.tag { border-style: dashed; }
+
+.cables-mapa { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
+.cables-mapa path { fill: none; stroke: var(--linia); stroke-width: 3; }
+.cables-mapa path.on { stroke: var(--led-on); stroke-dasharray: 10 6; animation: flux 1.4s linear infinite; }
+@keyframes flux { to { stroke-dashoffset: -16; } }
 
 /* ---------- Bloques ---------- */
 .bloc {
@@ -231,15 +288,16 @@ input:invalid:not(:placeholder-shown) { border-color: var(--led-off); }
   border: 1.5px solid var(--linia); border-radius: 8px; padding: 10px 12px; cursor: pointer;
   background: var(--carcasa); font-weight: 400;
 }
-.port .presa {
-  width: 34px; height: 26px; border-radius: 3px; background: var(--tinta); position: relative;
+.presa {
+  width: 34px; height: 26px; border-radius: 3px; background: var(--presa); position: relative;
   clip-path: polygon(0 0,100% 0,100% 72%,78% 72%,78% 100%,22% 100%,22% 72%,0 72%);
 }
-.port .presa i { position: absolute; top: 3px; width: 6px; height: 4px; border-radius: 1px; background: var(--led-na); }
-.port .presa i:first-child { left: 3px; }
-.port .presa i:last-child { right: 3px; background: #6E7F80; }
-.port.up .presa i:first-child { background: var(--led-on); }
-.port.down .presa i:first-child { background: #6E7F80; }
+.presa i { position: absolute; top: 3px; width: 6px; height: 4px; border-radius: 1px; background: var(--led-na); }
+.presa i:first-child { left: 3px; }
+.presa i:last-child { right: 3px; background: #6E7F80; }
+.port.up .presa i:first-child, .port-mapa.up .presa i:first-child { background: var(--led-on); }
+.port.down .presa i:first-child, .port-mapa.down .presa i:first-child { background: #6E7F80; }
+.port-mapa.falta .presa i:first-child { background: var(--led-off); }
 .port-nom { font-family: var(--mono); font-weight: 700; }
 .port-det { font-family: var(--mono); font-size: .75rem; color: var(--tinta-2); overflow-wrap: anywhere; }
 .port input:checked + label { border-color: var(--petroli); box-shadow: inset 0 0 0 1px var(--petroli); background: var(--info-fons); }
@@ -285,7 +343,9 @@ dialog .accions { justify-content: flex-end; margin-top: 8px; }
   .rail nav a[aria-current="page"] { border-bottom-color: #6BC3A0; border-radius: 6px 6px 0 0; }
   .rail-peu { margin: 0; width: 100%; padding: 0; }
   .contingut { padding: 22px 16px 48px; }
-  .topologia { grid-template-columns: 1fr; padding: 16px; }
+  .mapa { padding: 16px; }
+  .topologia { grid-template-columns: 1fr; }
+  .xarxa-interna { margin-top: 40px; }
   .cable { width: 3px; height: 22px; justify-self: center; }
   .cable.on::after { left: -2px !important; animation-name: paquet-v; }
   @keyframes paquet-v { from { top: 0; } to { top: calc(100% - 7px); } }
@@ -294,6 +354,7 @@ dialog .accions { justify-content: flex-end; margin-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cable.on::after { animation: none; }
+  .cables-mapa path.on { animation: none; }
 }
 
 /* ---------- Páginas antiguas (model, estat, blanc...) ---------- */

@@ -29,6 +29,76 @@ WAN_IP_ACTUAL="$(info_iface "$P_INT" | awk '{ $1=""; sub(/^ /,""); print }')"
 
 FALTEN="$(ports_inexistents)"
 
+# --- Xarxa interna per al mapa: VLANs i els ports que hi pengen ---
+VLANS_MAPA="$(bd "SELECT vlan.vid, vlan.nom, lan.ip_xarxa, lan.ip_gateway FROM vlan JOIN lan ON vlan.lan_id = lan.id ORDER BY vlan.vid;")"
+PORTS_MAPA="$(bd "SELECT interface, vlan_untag, vlans_tag FROM bridge_ports ORDER BY interface;")"
+
+# presa_mapa <interfície> <untag|tag> -> presa de xarxa amb el seu LED d'enllaç
+presa_mapa() {
+	local iface="$1" rol="$2" enllac estat titol
+	if ! existeix_iface "$iface"; then
+		estat="falta"; titol="no existe en este equipo"
+	else
+		enllac="$(info_iface "$iface" | awk '{print $1}')"
+		if [[ "$enllac" == "UP" ]]; then estat="up"; titol="enlace activo"; else estat="down"; titol="sin enlace"; fi
+	fi
+	local text_rol="sin etiqueta"
+	[[ "$rol" == "tag" ]] && text_rol="etiquetada"
+	cat <<EOF
+        <a class="port-mapa $rol $estat" href="$URL_BASE/lan/lan.cgi#ports" title="$(esc "$iface"): $titol, VLAN $text_rol">
+          <span class="presa" aria-hidden="true"><i></i><i></i></span>
+          <span class="port-nom">$(esc "$iface")</span>
+          <span class="port-rol">$text_rol</span>
+        </a>
+EOF
+}
+
+# xarxa_interna -> columnes de VLAN amb els seus ports
+xarxa_interna() {
+	local vid nom xarxa gw iface untag tags fills estat orfes=""
+	while IFS='|' read -r vid nom xarxa gw; do
+		[[ -z "$vid" ]] && continue
+		estat="off"; [[ -e "/sys/class/net/br0.$vid" ]] && estat="on"
+		fills=""
+		while IFS='|' read -r iface untag tags; do
+			[[ -z "$iface" ]] && continue
+			[[ "$untag" == "$vid" ]] && fills+="$(presa_mapa "$iface" untag)"
+			[[ " $(expandeix_tags "$tags") " == *" $vid "* ]] && fills+="$(presa_mapa "$iface" tag)"
+		done <<< "$PORTS_MAPA"
+		cat <<EOF
+    <div class="vlan-branca">
+      <a class="vlan-node $estat" data-mapa="vlan" href="$URL_BASE/lan/lan.cgi#vlans">
+        <span class="node-nom"><span class="vid">$(esc "$vid")</span>$(esc "$nom")</span>
+        <span class="node-det">$(esc "$xarxa")</span>
+        <span class="node-det">puerta ${gw%/*}</span>
+      </a>
+      <div class="vlan-ports">
+${fills:-        <span class="sense-ports">Ningún puerto</span>}
+      </div>
+    </div>
+EOF
+	done <<< "$VLANS_MAPA"
+
+	# Ports del bridge que no porten cap VLAN
+	while IFS='|' read -r iface untag tags; do
+		[[ -z "$iface" ]] && continue
+		[[ "$untag" == "0" && "$tags" == "0" ]] && orfes+="$(presa_mapa "$iface" untag)"
+	done <<< "$PORTS_MAPA"
+	if [[ -n "$orfes" ]]; then
+		cat <<EOF
+    <div class="vlan-branca">
+      <a class="vlan-node buit" data-mapa="vlan" href="$URL_BASE/lan/lan.cgi#ports">
+        <span class="node-nom">Sin VLAN</span>
+        <span class="node-det">en el bridge pero sin red asignada</span>
+      </a>
+      <div class="vlan-ports">
+$orfes
+      </div>
+    </div>
+EOF
+	fi
+}
+
 pagina_inici "Panel" panel
 
 cat <<EOF
@@ -50,7 +120,8 @@ fi
 
 cat <<EOF
 
-<section class="topologia" aria-label="Topología">
+<section class="mapa" id="mapa" aria-label="Mapa de la red">
+<div class="topologia">
   <div class="node nuvol">
     <span class="node-nom">Internet</span>
     <span class="node-det">${P_PE:+puerta $(esc "$P_PE")}</span>
@@ -68,12 +139,59 @@ cat <<EOF
     <span class="node-det">$([[ "$ENR_ESTAT" == "$ACTIVAT" ]] && echo "enrutando" || echo "sin enrutar")</span>
   </a>
   <div class="cable $LAN_LED" aria-hidden="true"></div>
-  <a class="node $LAN_LED" href="$URL_BASE/lan/lan.cgi">
+  <a class="node $LAN_LED" data-mapa="lan" href="$URL_BASE/lan/lan.cgi">
     <span class="node-nom"><span class="led $LAN_LED"></span>LAN</span>
     <span class="node-det">br0 $([[ -n "$BR0" ]] && esc "$BR0" || echo "no creado")</span>
     <span class="node-det">${N_VLAN:-0} VLAN, ${N_PORTS:-0} puertos</span>
   </a>
+</div>
+<div class="xarxa-interna" aria-label="VLAN y puertos del bridge">
+$(xarxa_interna)
+</div>
+<p class="llegenda">
+  <span><span class="mostra untag"></span>Puerto sin etiqueta</span>
+  <span><span class="mostra tag"></span>Puerto con la VLAN etiquetada</span>
+  <span><span class="led on"></span>Con enlace</span>
+  <span><span class="led off"></span>Sin enlace</span>
+</p>
+<svg class="cables-mapa" aria-hidden="true"></svg>
 </section>
+<script>
+// Cables del node LAN a cada VLAN: es dibuixen sobre el mapa i es recalculen en canviar de mida
+(function () {
+  var mapa = document.getElementById('mapa');
+  var svg = mapa.querySelector('.cables-mapa');
+  var lan = mapa.querySelector('[data-mapa=lan]');
+  var vlans = mapa.querySelectorAll('[data-mapa=vlan]');
+  var lanOn = lan.classList.contains('on');
+  function dibuixa() {
+    var m = mapa.getBoundingClientRect();
+    svg.setAttribute('viewBox', '0 0 ' + m.width + ' ' + m.height);
+    var l = lan.getBoundingClientRect();
+    var x1 = l.left + l.width / 2 - m.left, y1 = l.bottom - m.top;
+    // Com un esquema de xarxa: baixa del LAN a una línia comuna i d'allà a cada VLAN
+    var apagats = '', encesos = '';
+    vlans.forEach(function (v) {
+      var r = v.getBoundingClientRect();
+      var x2 = r.left + r.width / 2 - m.left, y2 = r.top - m.top;
+      var ym = y1 + (y2 - y1) / 2, dx = x2 - x1, s = dx < 0 ? -1 : 1;
+      var rad = Math.min(10, Math.abs(dx) / 2, (y2 - y1) / 4);
+      var d = Math.abs(dx) < 1
+        ? 'M' + x1 + ' ' + y1 + ' V' + y2
+        : 'M' + x1 + ' ' + y1 + ' V' + (ym - rad) + ' Q' + x1 + ' ' + ym + ' ' + (x1 + s * rad) + ' ' + ym +
+          ' H' + (x2 - s * rad) + ' Q' + x2 + ' ' + ym + ' ' + x2 + ' ' + (ym + rad) + ' V' + y2;
+      var on = lanOn && v.classList.contains('on');
+      // Els encesos es dibuixen després perquè no queden tapats pels apagats
+      if (on) encesos += '<path class="on" d="' + d + '"/>';
+      else apagats += '<path class="off" d="' + d + '"/>';
+    });
+    svg.innerHTML = apagats + encesos;
+  }
+  dibuixa();
+  if (window.ResizeObserver) new ResizeObserver(dibuixa).observe(mapa);
+  else window.addEventListener('resize', dibuixa);
+})();
+</script>
 <p class="ajuda arrencada">$(
 	noms=""
 	for m in wan lan enrutar; do
