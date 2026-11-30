@@ -18,7 +18,13 @@ resultat_accio() { # <ok:0|1> <text ok> <text error> <sortida>
 	if [[ "$1" == "1" ]]; then
 		RESULTAT="$(avis ok "$2")"
 	else
-		RESULTAT="$(avis error "$3" "Revisa la salida del script.")"
+		local motiu
+		motiu="$(error_script "$4")"
+		if [[ -n "$motiu" ]]; then
+			RESULTAT="$(avis error "$3" "Motivo indicado por el script: $(esc "$motiu")")"
+		else
+			RESULTAT="$(avis error "$3" "Revisa la salida del script.")"
+		fi
 	fi
 	RESULTAT+="$(sortida_script "$4")"
 }

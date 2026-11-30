@@ -1,12 +1,49 @@
 #!/bin/bash
 
 ######################################################################
+###  Validacions
+######################################################################
+
+# fnc_lan_vlan_valida <vid> <nom> <ip_xarxa> <ip_gateway> [vid_que_es_modifica]
+# Comprova format, coherència de xarxa i que no se solapi amb altres xarxes
+fnc_lan_vlan_valida() {
+	local vid=$1 nom=$2 ip_xarxa=$3 ip_gateway=$4 propi=$5 altre_vid altra_xarxa
+
+	es_vid "$vid" || error "el VID '$vid' no és vàlid (1-4094)"
+	es_nom "$nom" || error "el nom '$nom' no és vàlid: només lletres, números, - i _ (sense espais, màx. 32)"
+	es_cidr "$ip_xarxa" || error "la xarxa '$ip_xarxa' no és vàlida, ha de ser xarxa/prefix (ex: 10.0.3.0/24)"
+	es_xarxa "$ip_xarxa" || error "$ip_xarxa no és una adreça de xarxa; potser vols dir $(xarxa_de "$ip_xarxa")"
+	(( 10#${ip_xarxa#*/} >= 8 && 10#${ip_xarxa#*/} <= 30 )) || error "el prefix de la xarxa ha d'estar entre 8 i 30"
+	es_cidr "$ip_gateway" || error "la porta d'enllaç '$ip_gateway' no és vàlida, ha de ser ip/prefix (ex: 10.0.3.1/24)"
+	[[ "${ip_gateway#*/}" == "${ip_xarxa#*/}" ]] || error "la porta d'enllaç ha de tenir el mateix prefix que la xarxa (/${ip_xarxa#*/})"
+	es_host_de "${ip_gateway%/*}" "$ip_xarxa" || error "la porta d'enllaç ${ip_gateway%/*} no és una IP de host dins $ip_xarxa"
+
+	# No es pot solapar amb cap altra VLAN
+	while IFS='|' read -r altre_vid altra_xarxa; do
+		[[ -z "$altre_vid" || "$altre_vid" == "$propi" ]] && continue
+		xarxes_solapen "$ip_xarxa" "$altra_xarxa" && error "la xarxa $ip_xarxa se solapa amb la VLAN $altre_vid ($altra_xarxa)"
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT vlan.vid, lan.ip_xarxa FROM vlan JOIN lan ON vlan.lan_id = lan.id;")
+
+	# Ni amb la xarxa de la WAN (si és manual)
+	source "$DIR_WAN/wan.conf"
+	if [[ "$WAN_MODE" == "manual" ]] && es_cidr "$WAN_IP_MASC" && xarxes_solapen "$ip_xarxa" "$WAN_IP_MASC"; then
+		error "la xarxa $ip_xarxa se solapa amb la WAN ($WAN_IP_MASC)"
+	fi
+	return 0
+}
+
+# Existeix la VLAN?
+fnc_lan_vlan_existeix() {
+	[[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM vlan WHERE vid=$1;")" ]]
+}
+
+######################################################################
 ###  Configurar Guardar
 ######################################################################
 
 fnc_lan_config_vlan_guardar() {
 	echo fnc_lan_config_vlan_guardar
-	
+
 	MSG="Error: son quatre arguments: vid nom ip_xarxa ip_gateway"
 
 	# Comprovem que hi hagi almenys un argument
@@ -14,28 +51,34 @@ fnc_lan_config_vlan_guardar() {
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	vid=$1
 	nom=$2
 	ip_xarxa=$3
 	ip_gateway=$4
-	
+
+	fnc_lan_vlan_valida "$vid" "$nom" "$ip_xarxa" "$ip_gateway"
+	vid=$((10#$vid))
+	fnc_lan_vlan_existeix "$vid" && error "ja existeix la VLAN $vid"
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys=ON;
-	
-	INSERT OR IGNORE INTO lan (ip_xarxa,ip_gateway,if_lan) 
+	BEGIN;
+	INSERT INTO lan (ip_xarxa,ip_gateway,if_lan)
 	VALUES ('$ip_xarxa','$ip_gateway','br0.$vid');
 
-	INSERT OR IGNORE INTO vlan (vid, nom,lan_id)
+	INSERT INTO vlan (vid, nom,lan_id)
 	SELECT $vid, '$nom', id
 	FROM lan
 	WHERE ip_xarxa='$ip_xarxa';
-	"
+	COMMIT;
+	" || error "no s'ha pogut guardar la VLAN $vid a la base de dades"
+	echo "VLAN $vid guardada"
 }
 
 fnc_lan_config_vlan_esborrar() {
 	echo fnc_lan_config_vlan_esborrar
-	
+
 	MSG="Error: un argument: vid "
 
 	# Comprovem que hi hagi almenys un argument
@@ -43,21 +86,34 @@ fnc_lan_config_vlan_esborrar() {
 		echo "$MSG"
 		exit 1
 	fi
-	
+
+	es_vid "$1" || error "el VID '$1' no és vàlid (1-4094)"
+	vid=$((10#$1))
+	es_vlan_fixa "$vid" && error "la VLAN $vid ve per defecte i no es pot esborrar"
+	fnc_lan_vlan_existeix "$vid" || error "la VLAN $vid no existeix"
+
+	# No es pot esborrar si algun port del bridge la fa servir
+	while IFS='|' read -r interface vlan_untag vlans_tag; do
+		[[ -z "$interface" ]] && continue
+		[[ "$vlan_untag" == "$vid" ]] && error "el port $interface fa servir la VLAN $vid sense etiqueta; canvia'l primer"
+		[[ " $(expandeix_tags "$vlans_tag") " == *" $vid "* ]] && error "el port $interface porta la VLAN $vid etiquetada; treu-la primer"
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT interface,vlan_untag,vlans_tag FROM bridge_ports;")
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys = ON;
-	
+
 	DELETE FROM lan
 	WHERE id = (
 	    SELECT lan_id
 	    FROM vlan
-	    WHERE vid = '$1');
-	"
+	    WHERE vid = $vid);
+	" || error "no s'ha pogut esborrar la VLAN $vid"
+	echo "VLAN $vid esborrada"
 }
 
 fnc_lan_config_vlan_modificar() {
 	echo fnc_lan_config_vlan_modificar
-	
+
 	MSG="Error: son quatre arguments: vid nom ip_xarxa ip_gateway"
 
 	# Comprovem que hi hagi almenys un argument
@@ -65,25 +121,35 @@ fnc_lan_config_vlan_modificar() {
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	vid=$1
 	nom=$2
 	ip_xarxa=$3
 	ip_gateway=$4
-	
+
+	es_vid "$vid" || error "el VID '$vid' no és vàlid (1-4094)"
+	vid=$((10#$vid))
+	fnc_lan_vlan_existeix "$vid" || error "la VLAN $vid no existeix"
+	fnc_lan_vlan_valida "$vid" "$nom" "$ip_xarxa" "$ip_gateway" "$vid"
+	if es_vlan_fixa "$vid" && [[ "$nom" != "$(sqlite3 "$DIR_BD/$BD" "SELECT nom FROM vlan WHERE vid=$vid;")" ]]; then
+		error "la VLAN $vid ve per defecte i no se li pot canviar el nom"
+	fi
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys = ON;
-	
+	BEGIN;
 	UPDATE vlan
 	SET nom='$nom'
-	WHERE vid='$vid';
+	WHERE vid=$vid;
 
 	UPDATE lan
 	SET ip_xarxa='$ip_xarxa', ip_gateway='$ip_gateway'
 	WHERE id = ( SELECT lan_id
 			FROM vlan
-			WHERE vid='$vid');
-	"
+			WHERE vid=$vid);
+	COMMIT;
+	" || error "no s'ha pogut modificar la VLAN $vid"
+	echo "VLAN $vid modificada"
 }
 
 fnc_lan_config_vlan_mostrar() {

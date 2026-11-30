@@ -57,10 +57,11 @@ if [[ $SRV_OK -eq 1 ]]; then
 				SORTIDA="$(ordre "wan configurar guardar manual $int $ip/$((10#$pref)) $pe $dns")"
 			fi
 			read -r C_MODE C_INT _ <<< "$(ordre "wan configurar mostrar parametres")"
-			if [[ "$C_MODE" == "$mode" && "$C_INT" == "$int" ]]; then
+			motiu="$(error_script "$SORTIDA")"
+			if [[ -z "$motiu" && "$C_MODE" == "$mode" && "$C_INT" == "$int" ]]; then
 				RESULTAT="$(avis ok "Configuración guardada" "Se aplicará la próxima vez que inicies la WAN.")"
 			else
-				RESULTAT="$(avis error "El script no ha guardado la configuración" "Revisa la salida del script.")"
+				RESULTAT="$(avis error "El script no ha guardado la configuración" "${motiu:+Motivo indicado por el script: $(esc "$motiu")}")"
 			fi
 			RESULTAT+="$(sortida_script "$SORTIDA")"
 		fi

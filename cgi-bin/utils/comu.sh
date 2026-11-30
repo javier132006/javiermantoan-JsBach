@@ -100,27 +100,17 @@ motiu_de() {
 
 ######################################################################
 ###  Validacions (abans d'enviar res al servei)
+###  Són les mateixes que fan servir els scripts: scripts/utils/utils
+###  (es_ip, es_cidr, es_vid, es_nom, es_iface, existeix_iface, es_tags,
+###   es_xarxa, es_host_de, xarxes_solapen, es_vlan_fixa...)
 ######################################################################
 
-es_ip() {
-	local IFS=. o
-	[[ "$1" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
-	for o in $1; do ((10#$o <= 255)) || return 1; done
-}
-es_cidr() {
-	[[ "$1" == */* ]] || return 1
-	local pref="${1#*/}"
-	es_ip "${1%/*}" && [[ "$pref" =~ ^[0-9]{1,2}$ ]] && ((10#$pref <= 32))
-}
-es_vid() { [[ "$1" =~ ^[0-9]{1,4}$ ]] && ((10#$1 >= 1 && 10#$1 <= 4094)); }
-es_nom() { [[ "$1" =~ ^[A-Za-z0-9_-]{1,32}$ ]]; }
-es_iface() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,15}$ ]]; }
-# La interfície existeix en aquest equip?
-existeix_iface() { es_iface "$1" && [[ -e "/sys/class/net/$1" ]]; }
+source "$DIR_SCRIPTS/utils/utils"
 
-# VLANs per defecte (les crea lan_bd): no es poden esborrar des de la web
-VLANS_FIXES="1 2"
-es_vlan_fixa() { [[ " $VLANS_FIXES " == *" $1 "* ]]; }
+# error_script "<sortida>" -> línies "Error: ..." que ha retornat un script
+error_script() {
+	echo "$1" | sed -n 's/^Error: *//p'
+}
 
 # ports_inexistents -> interfícies de bridge_ports que no existeixen en aquest equip
 ports_inexistents() {
@@ -129,8 +119,6 @@ ports_inexistents() {
 		existeix_iface "$i" || printf '%s ' "$i"
 	done
 }
-# llista de VLANs etiquetades: 0 o "2,5,6-8"
-es_tags() { [[ "$1" =~ ^(0|[0-9]{1,4}(-[0-9]{1,4})?(,[0-9]{1,4}(-[0-9]{1,4})?)*)$ ]]; }
 
 ######################################################################
 ###  Lectura de la base de dades (només lectura)

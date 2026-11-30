@@ -1,6 +1,21 @@
 #!/bin/bash
 
 ######################################################################
+###  Validacions
+######################################################################
+
+# La interfície ha d'existir i no pot ser un port del bridge de la LAN
+fnc_wan_valida_interficie() {
+	es_iface "$1" || error "nom d'interfície no vàlid: '$1'"
+	existeix_iface "$1" || error "la interfície $1 no existeix en aquest equip"
+	[[ "$1" == br* || "$1" == *.* ]] && error "$1 és una interfície de la LAN, no es pot fer servir com a WAN"
+	if [[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM bridge_ports WHERE interface='$1';")" ]]; then
+		error "$1 és un port del bridge de la LAN; treu-lo primer de la LAN"
+	fi
+	return 0
+}
+
+######################################################################
 ###  Configurar Guardar
 ######################################################################
 
@@ -15,7 +30,8 @@ fnc_wan_config_guardar_dhcp() {
 		exit 1
 	fi
 
-	WAN_INT=$1	 
+	WAN_INT=$1
+	fnc_wan_valida_interficie "$WAN_INT"
 	(
 		echo "WAN_MODE=dhcp"
 		echo "WAN_INT=$WAN_INT"
@@ -38,7 +54,23 @@ fnc_wan_config_guardar_manual() {
 	WAN_IP_MASC=$2
 	WAN_PE=$3
 	WAN_DNS=$4
-	 
+
+	fnc_wan_valida_interficie "$WAN_INT"
+	es_cidr "$WAN_IP_MASC" || error "la IP '$WAN_IP_MASC' no és vàlida, ha de ser ip/prefix (ex: 192.168.1.10/24)"
+	pref=$((10#${WAN_IP_MASC#*/}))
+	((pref >= 1 && pref <= 32)) || error "el prefix de xarxa ha d'estar entre 1 i 32"
+	es_host_de "${WAN_IP_MASC%/*}" "$WAN_IP_MASC" || error "${WAN_IP_MASC%/*} és l'adreça de xarxa o de broadcast, no es pot fer servir com a IP"
+	es_ip "$WAN_PE" || error "la porta d'enllaç '$WAN_PE' no és una IP vàlida"
+	ip_dins_xarxa "$WAN_PE" "$WAN_IP_MASC" || error "la porta d'enllaç $WAN_PE no és dins la xarxa de $WAN_IP_MASC"
+	[[ "$WAN_PE" != "${WAN_IP_MASC%/*}" ]] || error "la porta d'enllaç no pot ser la mateixa IP de la WAN"
+	es_ip "$WAN_DNS" || error "el DNS '$WAN_DNS' no és una IP vàlida"
+
+	# La xarxa WAN no pot coincidir amb cap xarxa de la LAN
+	while IFS='|' read -r vid xarxa; do
+		[[ -z "$vid" ]] && continue
+		xarxes_solapen "$WAN_IP_MASC" "$xarxa" && error "la xarxa WAN $WAN_IP_MASC se solapa amb la VLAN $vid ($xarxa)"
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT vlan.vid, lan.ip_xarxa FROM vlan JOIN lan ON vlan.lan_id=lan.id;")
+
 	(
 		echo "WAN_MODE=manual"
 		echo "WAN_INT=$WAN_INT"

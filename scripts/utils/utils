@@ -1,0 +1,132 @@
+#!/bin/bash
+######################################################################
+###  Funcions comunes de validació
+###  Les fan servir els scripts (wan, lan...) i també la interfície web,
+###  així el CLI i la web comproven exactament el mateix.
+###  Aquest fitxer només defineix funcions: no executa res.
+######################################################################
+
+# VLANs per defecte (les crea lan_bd): no es poden esborrar ni reanomenar
+VLANS_FIXES="1 2"
+
+######################################################################
+###  Formats
+######################################################################
+
+# es_ip 192.168.1.10
+es_ip() {
+	local IFS=. o
+	# Sense zeros a l'esquerra (08 es podria interpretar en octal)
+	[[ "$1" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]] || return 1
+	for o in $1; do ((10#$o <= 255)) || return 1; done
+}
+
+# es_cidr 192.168.1.10/24
+es_cidr() {
+	[[ "$1" == */* ]] || return 1
+	local pref="${1#*/}"
+	es_ip "${1%/*}" && [[ "$pref" =~ ^[0-9]{1,2}$ ]] && ((10#$pref <= 32))
+}
+
+# es_vid 1..4094
+es_vid() { [[ "$1" =~ ^[0-9]{1,4}$ ]] && ((10#$1 >= 1 && 10#$1 <= 4094)); }
+
+# Nom de VLAN: lletres, números, guió i guió baix (sense espais ni cometes)
+es_nom() { [[ "$1" =~ ^[A-Za-z0-9_-]{1,32}$ ]]; }
+
+# Nom d'interfície de xarxa vàlid (no comprova que existeixi)
+es_iface() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,15}$ ]]; }
+
+# La interfície existeix en aquest equip?
+existeix_iface() { es_iface "$1" && [[ -e "/sys/class/net/$1" ]]; }
+
+# Llista de VLANs etiquetades: 0 (cap) o "2,5,6-8" amb VIDs vàlids i rangs creixents
+es_tags() {
+	[[ "$1" == "0" ]] && return 0
+	[[ "$1" =~ ^[0-9]{1,4}(-[0-9]{1,4})?(,[0-9]{1,4}(-[0-9]{1,4})?)*$ ]] || return 1
+	local t a b
+	for t in ${1//,/ }; do
+		a="${t%-*}"; b="${t#*-}"
+		es_vid "$a" && es_vid "$b" && ((10#$a <= 10#$b)) || return 1
+	done
+}
+
+# Expandeix "2,5,6-8" -> "2 5 6 7 8"
+expandeix_tags() {
+	[[ "$1" == "0" ]] && return
+	local t a b v
+	for t in ${1//,/ }; do
+		a=$((10#${t%-*})); b=$((10#${t#*-}))
+		for ((v = a; v <= b; v++)); do printf '%s ' "$v"; done
+	done
+}
+
+es_vlan_fixa() { [[ " $VLANS_FIXES " == *" $((10#$1)) "* ]]; }
+
+######################################################################
+###  Càlculs de xarxa
+######################################################################
+
+ip_a_num() {
+	local IFS=. a b c d
+	read -r a b c d <<< "$1"
+	echo $(((10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d))
+}
+
+num_a_ip() {
+	echo "$((($1 >> 24) & 255)).$((($1 >> 16) & 255)).$((($1 >> 8) & 255)).$(($1 & 255))"
+}
+
+# xarxa_de 10.0.3.5/24 -> 10.0.3.0/24
+xarxa_de() {
+	local p=$((10#${1#*/}))
+	echo "$(num_a_ip $(($(ip_a_num "${1%/*}") & $(mascara_num "$p"))))/$p"
+}
+
+mascara_num() { # <prefix>
+	(($1 == 0)) && { echo 0; return; }
+	echo $(((0xFFFFFFFF << (32 - $1)) & 0xFFFFFFFF))
+}
+
+# es_xarxa 10.0.3.0/24 -> la IP és l'adreça de xarxa (bits de host a 0)
+es_xarxa() {
+	es_cidr "$1" || return 1
+	local ip m
+	ip=$(ip_a_num "${1%/*}"); m=$(mascara_num "$((10#${1#*/}))")
+	(((ip & ~m & 0xFFFFFFFF) == 0))
+}
+
+# ip_dins_xarxa <ip> <xarxa/prefix>
+ip_dins_xarxa() {
+	local ip xa m
+	ip=$(ip_a_num "$1"); xa=$(ip_a_num "${2%/*}"); m=$(mascara_num "$((10#${2#*/}))")
+	(((ip & m) == (xa & m)))
+}
+
+# es_host_de <ip> <xarxa/prefix> -> dins la xarxa i no és ni la xarxa ni el broadcast
+es_host_de() {
+	es_ip "$1" && es_cidr "$2" || return 1
+	ip_dins_xarxa "$1" "$2" || return 1
+	local pref=$((10#${2#*/}))
+	((pref >= 31)) && return 0
+	local ip m
+	ip=$(ip_a_num "$1"); m=$(mascara_num "$pref")
+	(((ip & ~m & 0xFFFFFFFF) != 0 && (ip & ~m & 0xFFFFFFFF) != (~m & 0xFFFFFFFF)))
+}
+
+# xarxes_solapen <xarxa1/p> <xarxa2/p>
+xarxes_solapen() {
+	local p1=$((10#${1#*/})) p2=$((10#${2#*/})) p m
+	p=$((p1 < p2 ? p1 : p2)); m=$(mascara_num "$p")
+	((($(ip_a_num "${1%/*}") & m) == ($(ip_a_num "${2%/*}") & m)))
+}
+
+######################################################################
+###  Errors (només per als scripts: acaben l'execució)
+######################################################################
+
+# error "<missatge>" -> mostra "Error: ..." i surt amb codi 1
+error() {
+	echo "Error: $*"
+	exit 1
+}

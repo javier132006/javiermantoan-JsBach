@@ -1,9 +1,45 @@
 #!/bin/bash
 
+######################################################################
+###  Validacions
+######################################################################
+
+# fnc_lan_bridge_valida <interface> <vlan_untag> <vlans_tag>
+fnc_lan_bridge_valida() {
+	local interface=$1 vlan_untag=$2 vlans_tag=$3 v
+
+	es_iface "$interface" || error "nom d'interfície no vàlid: '$interface'"
+	existeix_iface "$interface" || error "la interfície $interface no existeix en aquest equip"
+	[[ "$interface" == br* || "$interface" == *.* ]] && error "$interface és una interfície virtual de la LAN, no un port físic"
+	source "$DIR_WAN/wan.conf"
+	[[ "$interface" == "$WAN_INT" ]] && error "$interface és la interfície WAN, no es pot posar al bridge"
+
+	[[ "$vlan_untag" == "0" ]] || es_vid "$vlan_untag" || error "la VLAN sense etiqueta '$vlan_untag' no és vàlida (0 = cap, o 1-4094)"
+	es_tags "$vlans_tag" || error "les VLAN etiquetades '$vlans_tag' no són vàlides (0 = cap, o llista com 2,5,6-8)"
+
+	# Totes les VLAN que s'hi fan servir han d'existir
+	for v in $([[ "$vlan_untag" != "0" ]] && echo "$((10#$vlan_untag))") $(expandeix_tags "$vlans_tag"); do
+		[[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM vlan WHERE vid=$v;")" ]] || error "la VLAN $v no existeix; crea-la primer"
+	done
+
+	# La mateixa VLAN no pot anar alhora sense etiqueta i etiquetada
+	if [[ "$vlan_untag" != "0" && " $(expandeix_tags "$vlans_tag") " == *" $((10#$vlan_untag)) "* ]]; then
+		error "la VLAN $((10#$vlan_untag)) no pot ser alhora sense etiqueta i etiquetada al port $interface"
+	fi
+	return 0
+}
+
+fnc_lan_bridge_existeix() {
+	[[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM bridge_ports WHERE interface='$1';")" ]]
+}
+
+######################################################################
+###  Configurar
+######################################################################
 
 fnc_lan_config_bridge_guardar() {
 	echo fnc_lan_config_bridge_guardar
-	
+
 	MSG="Error: son tres arguments: intefaç untag tag"
 
 	# Comprovem que hi hagi almenys un argument
@@ -11,24 +47,28 @@ fnc_lan_config_bridge_guardar() {
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	interface=$1
 	vlan_untag=$2
 	vlans_tag=$3
-	
+
+	fnc_lan_bridge_valida "$interface" "$vlan_untag" "$vlans_tag"
+	vlan_untag=$((10#$vlan_untag))
+	fnc_lan_bridge_existeix "$interface" && error "el port $interface ja és al bridge; fes servir modificar"
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys=ON;
-	
-	INSERT OR IGNORE INTO bridge_ports (interface,vlan_untag,vlans_tag) 
-	VALUES ('$interface','$vlan_untag','$vlans_tag');
-	"
 
+	INSERT INTO bridge_ports (interface,vlan_untag,vlans_tag)
+	VALUES ('$interface','$vlan_untag','$vlans_tag');
+	" || error "no s'ha pogut afegir el port $interface"
+	echo "Port $interface afegit al bridge"
 }
 
 fnc_lan_config_bridge_esborrar() {
 	echo fnc_lan_config_bridge_esborrar
-	
-		
+
+
 	MSG="Error: un argument: interfaç "
 
 	# Comprovem que hi hagi almenys un argument
@@ -36,19 +76,24 @@ fnc_lan_config_bridge_esborrar() {
 		echo "$MSG"
 		exit 1
 	fi
-	
+
+	# Aquí no cal que la interfície existeixi a l'equip: així es poden treure ports que ja no hi són
+	es_iface "$1" || error "nom d'interfície no vàlid: '$1'"
+	fnc_lan_bridge_existeix "$1" || error "el port $1 no és al bridge"
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys = ON;
-	
+
 	DELETE FROM bridge_ports
 	WHERE interface = '$1';
-	"
+	" || error "no s'ha pogut treure el port $1"
+	echo "Port $1 tret del bridge"
 }
 
 
 fnc_lan_config_bridge_modificar() {
 	echo fnc_lan_config_bridge_modificar
-	
+
 	MSG="Error: son tres arguments: intefaç untag tag"
 
 	# Comprovem que hi hagi almenys un argument
@@ -56,18 +101,23 @@ fnc_lan_config_bridge_modificar() {
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	interface=$1
 	vlan_untag=$2
 	vlans_tag=$3
-	
+
+	fnc_lan_bridge_valida "$interface" "$vlan_untag" "$vlans_tag"
+	vlan_untag=$((10#$vlan_untag))
+	fnc_lan_bridge_existeix "$interface" || error "el port $interface no és al bridge; fes servir guardar"
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys = ON;
-	
+
 	UPDATE bridge_ports
 	SET vlan_untag='$vlan_untag', vlans_tag='$vlans_tag'
 	WHERE interface='$interface';
-	"
+	" || error "no s'ha pogut modificar el port $interface"
+	echo "Port $interface modificat"
 }
 
 fnc_lan_config_bridge_mostrar() {
