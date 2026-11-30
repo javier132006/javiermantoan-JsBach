@@ -2,7 +2,8 @@
 Description=JSBACH CLI TCP Service
 
 [Service]
-ExecStart=/usr/bin/socat TCP-LISTEN:1234,bind=*,reuseaddr,fork EXEC:/usr/local/JSBach/system/jsbach_cli
+# Només escolta a la mateixa màquina: la web i client_jsbach hi accedeixen per 127.0.0.1
+ExecStart=/usr/bin/socat TCP-LISTEN:1234,bind=127.0.0.1,reuseaddr,fork EXEC:/usr/local/JSBach/system/jsbach_cli
 Restart=always
 
 [Install]

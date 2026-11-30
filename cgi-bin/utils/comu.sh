@@ -28,6 +28,22 @@ if [[ "$REQUEST_METHOD" == "POST" && -n "$CONTENT_LENGTH" ]]; then
 	DADES="$DADES&$COS_POST"
 fi
 
+# Només s'accepten accions enviades des d'aquesta mateixa web.
+# Si una altra pàgina intenta enviar un formulari aquí, s'ignora l'acció.
+ORIGEN_REBUTJAT=0
+if [[ "$REQUEST_METHOD" == "POST" ]]; then
+	origen="${HTTP_ORIGIN:-$HTTP_REFERER}"
+	if [[ -n "$origen" ]]; then
+		host_origen="${origen#*://}"
+		host_origen="${host_origen%%/*}"
+		if [[ "$host_origen" != "$HTTP_HOST" ]]; then
+			ORIGEN_REBUTJAT=1
+			DADES="$QUERY_STRING"
+			DADES="${DADES//comand=/ignorat=}"
+		fi
+	fi
+fi
+
 # param <nom>  -> valor descodificat (url-encoded) o buit
 param() {
 	local parts kv k v
@@ -227,9 +243,13 @@ EOF
     <span class="led $([[ $SRV_OK -eq 1 ]] && echo on || echo off)"></span>
     $([[ $SRV_OK -eq 1 ]] && echo "jsbach_srv en marcha" || echo "jsbach_srv no responde")
   </div>
+  $([[ -n "$REMOTE_USER" ]] && echo "<div class=\"rail-peu rail-usuari\">Sesión: $(esc "$REMOTE_USER")</div>")
 </aside>
 <main id="contingut" class="contingut">
 EOF
+	if [[ $ORIGEN_REBUTJAT -eq 1 ]]; then
+		avis error "Acción bloqueada" "La petición venía de otra página web y no se ha ejecutado. Si la has enviado tú, vuelve a hacerlo desde esta interfaz."
+	fi
 	if [[ $SRV_OK -ne 1 ]]; then
 		avis error "No hay conexión con el servicio jsbach_srv" \
 			"La interfaz envía las órdenes a <code>$SRV_IP:$SRV_PORT</code> y no obtiene respuesta. Arranca el servicio con <code>sudo systemctl start jsbach_srv</code> y recarga la página."

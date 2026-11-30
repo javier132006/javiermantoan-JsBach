@@ -108,7 +108,14 @@ fnc_instala_web() {
 
 	sed -e "s|APACHE_IP_PORT|*:$APACHE_PORT|" \
 		-e "s|APACHE_RUTA_CGI_BIN|$APACHE_RUTA_CGI_BIN|g" \
+		-e "s|APACHE_HTPASSWD|$APACHE_HTPASSWD|g" \
 		"$APACHE_SITE_SOURCE" > "$APACHE_SITE_DEST"
+
+	# La web demana usuari: si encara no n'hi ha cap, el creem ara
+	if [[ ! -s "$APACHE_HTPASSWD" ]]; then
+		echo "🔐 La web necessita un usuari per entrar. Es crearà l'usuari '$APACHE_USUARI_WEB'."
+		fnc_usuari_web "$APACHE_USUARI_WEB"
+	fi
 
 	grep -q "^Listen $APACHE_PORT\$" /etc/apache2/ports.conf || echo "Listen $APACHE_PORT" >> /etc/apache2/ports.conf
 
@@ -124,6 +131,34 @@ fnc_instala_web() {
 	systemctl restart apache2
 
 	echo "✅ Interfície web activa: http://localhost:$APACHE_PORT/jsbach/main/main.cgi"
+}
+
+fnc_usuari_web() {
+	### Crear un usuari de la web o canviar-ne la contrasenya
+	local usuari="${1:-$APACHE_USUARI_WEB}"
+
+	if ! command -v htpasswd >/dev/null; then
+		echo "❌ Falta htpasswd (paquet apache2-utils). Executa primer: $0 -a"
+		exit 1
+	fi
+	if [[ ! "$usuari" =~ ^[A-Za-z0-9_.-]{1,32}$ ]]; then
+		echo "❌ Nom d'usuari no vàlid: només lletres, números, punt, guió i guió baix"
+		exit 1
+	fi
+	if [[ ! -t 0 ]]; then
+		echo "❌ Cal un terminal per escriure la contrasenya. Executa: sudo $0 -u $usuari"
+		exit 1
+	fi
+
+	local opc=(-B)
+	[[ -s "$APACHE_HTPASSWD" ]] || opc+=(-c)
+	echo "Escriu la contrasenya de l'usuari web '$usuari':"
+	until htpasswd "${opc[@]}" "$APACHE_HTPASSWD" "$usuari"; do
+		echo "⚠️  No s'ha desat (les contrasenyes no coincideixen?). Torna-ho a provar."
+	done
+	chown root:www-data "$APACHE_HTPASSWD"
+	chmod 640 "$APACHE_HTPASSWD"
+	echo "✅ Usuari web '$usuari' desat"
 }
 
 fnc_instala_servei() {
@@ -153,8 +188,8 @@ fnc_instala_servei() {
 ###  Main
 ######################################################################
 
-if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w)$ ) ]]; then
-	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w ])" >&2
+if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w|u)$ ) ]]; then
+	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w | -u ])" >&2
 	exit 1
 fi
 
@@ -185,10 +220,14 @@ case "$OPCIO_1" in
 -w)
 	fnc_instala_web
 	;;
+-u)
+	fnc_usuari_web "$1"
+	;;
 *)
 	echo "-f sols instal·la els fitxer"
 	echo "-a sols instal·la les aplicacion amb apt"
 	echo "-s sols instal·la i arranca el servei jsbach_srv i la interfície web"
 	echo "-w sols configura la interfície web a Apache"
+	echo "-u [usuari] crea un usuari de la web o en canvia la contrasenya (per defecte: $APACHE_USUARI_WEB)"
 	;;
 esac

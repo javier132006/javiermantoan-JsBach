@@ -82,6 +82,7 @@ code, .mono { font-family: var(--mono); font-size: .92em; }
 }
 .rail nav a:hover { background: #263A3F; color: #fff; }
 .rail nav a[aria-current="page"] { background: #263A3F; color: #fff; border-left-color: #6BC3A0; border-radius: 0 6px 6px 0; }
+.rail-usuari { margin-top: 6px !important; color: #8FA6A6; }
 .rail-peu { margin-top: auto; font-size: .8rem; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
 
 .contingut { padding: 32px clamp(16px, 4vw, 48px) 64px; max-width: 1160px; width: 100%; }
