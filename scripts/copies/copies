@@ -1,0 +1,119 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../utils/variables.conf"
+source "$SCRIPT_DIR/../utils/utils"
+
+######################################################################
+###  Còpies de seguretat de la configuració
+###  Cada còpia és un .tar.gz amb jsbach.db i wan.conf a $DIR_COPIES_DADES
+######################################################################
+
+# Nom vàlid d'una còpia: AAAAMMDD-HHMMSS[-N].tar.gz
+es_nom_copia() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\.tar\.gz$ ]]; }
+
+######################################################################
+###  Crear
+######################################################################
+fnc_copies_crear() {
+	mkdir -p "$DIR_COPIES_DADES"
+	local nom base n=1 tmp
+	base="$(date '+%Y%m%d-%H%M%S')"
+	nom="$base.tar.gz"
+	while [[ -e "$DIR_COPIES_DADES/$nom" ]]; do nom="$base-$n.tar.gz"; ((n++)); done
+
+	tmp="$(mktemp -d)"
+	# .backup fa una còpia coherent encara que la base de dades s'estigui fent servir
+	if [[ -f "$DIR_BD/$BD" ]]; then
+		sqlite3 "$DIR_BD/$BD" ".backup '$tmp/$BD'" || { rm -rf "$tmp"; error "no s'ha pogut copiar la base de dades"; }
+	fi
+	[[ -f "$DIR_WAN/wan.conf" ]] && cp "$DIR_WAN/wan.conf" "$tmp/wan.conf"
+	if [[ -z "$(ls -A "$tmp")" ]]; then
+		rm -rf "$tmp"
+		error "no hi ha res a copiar"
+	fi
+	tar -C "$tmp" -czf "$DIR_COPIES_DADES/$nom" . || { rm -rf "$tmp"; error "no s'ha pogut crear la còpia"; }
+	rm -rf "$tmp"
+	chmod 644 "$DIR_COPIES_DADES/$nom"
+
+	# Només es guarden les últimes MAX_COPIES
+	ls -1t "$DIR_COPIES_DADES"/*.tar.gz 2>/dev/null | tail -n +$((MAX_COPIES + 1)) | xargs -r rm -f
+	echo "$nom"
+}
+
+######################################################################
+###  Llistar: nom|mida|data (de la més nova a la més antiga)
+######################################################################
+fnc_copies_llistar() {
+	[[ -d "$DIR_COPIES_DADES" ]] || return 0
+	local f
+	for f in $(ls -1t "$DIR_COPIES_DADES"/*.tar.gz 2>/dev/null); do
+		echo "$(basename "$f")|$(stat -c %s "$f")|$(date -r "$f" '+%Y-%m-%d %H:%M:%S')"
+	done
+}
+
+######################################################################
+###  Restaurar
+######################################################################
+fnc_copies_restaurar() {
+	local nom="$1" tmp
+	[[ -n "$nom" ]] || error "falta el nom de la còpia (mira-ho amb: copies llistar)"
+	es_nom_copia "$nom" || error "nom de còpia no vàlid: '$nom'"
+	[[ -f "$DIR_COPIES_DADES/$nom" ]] || error "la còpia $nom no existeix"
+
+	tmp="$(mktemp -d)"
+	tar -C "$tmp" -xzf "$DIR_COPIES_DADES/$nom" || { rm -rf "$tmp"; error "la còpia $nom està malmesa"; }
+
+	# Comprovem que el contingut és correcte abans de tocar res
+	if [[ -f "$tmp/$BD" ]]; then
+		if [[ "$(sqlite3 "$tmp/$BD" 'PRAGMA integrity_check;' 2>/dev/null)" != "ok" ]] ||
+			[[ -z "$(sqlite3 "$tmp/$BD" "SELECT 1 FROM sqlite_master WHERE name='bridge_ports';" 2>/dev/null)" ]]; then
+			rm -rf "$tmp"
+			error "la base de dades de la còpia $nom no és vàlida"
+		fi
+	fi
+	if [[ -f "$tmp/wan.conf" ]] && grep -qv '^WAN_[A-Z_]*=[A-Za-z0-9./_-]*$' "$tmp/wan.conf"; then
+		rm -rf "$tmp"
+		error "el fitxer wan.conf de la còpia $nom no és vàlid"
+	fi
+
+	# Abans de restaurar, guardem l'estat actual per poder tornar enrere
+	local abans
+	abans="$(fnc_copies_crear)"
+
+	[[ -f "$tmp/$BD" ]] && sqlite3 "$DIR_BD/$BD" ".restore '$tmp/$BD'"
+	[[ -f "$tmp/wan.conf" ]] && cp "$tmp/wan.conf" "$DIR_WAN/wan.conf"
+	rm -rf "$tmp"
+
+	echo "Còpia $nom restaurada (l'estat anterior s'ha guardat a $abans)"
+	echo "Atura i torna a iniciar els mòduls perquè s'apliqui"
+}
+
+######################################################################
+###  MAIN
+######################################################################
+
+MSG="Error: opcio desconeguda falta [ crear | llistar | restaurar <nom> ]"
+
+if [ $# -lt 1 ]; then
+	echo "$MSG"
+	exit 1
+fi
+
+OPCIO_1=$1
+shift
+
+case "$OPCIO_1" in
+crear)
+	fnc_copies_crear
+	;;
+llistar)
+	fnc_copies_llistar
+	;;
+restaurar)
+	fnc_copies_restaurar "$1"
+	;;
+*)
+	echo "$MSG"
+	;;
+esac

@@ -1,0 +1,12 @@
+[Unit]
+Description=JSBACH: inicia en arrencar els mòduls que estaven actius
+After=network.target NetworkManager.service systemd-resolved.service
+Wants=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/JSBach/system/jsbach_arrencada
+
+[Install]
+WantedBy=multi-user.target

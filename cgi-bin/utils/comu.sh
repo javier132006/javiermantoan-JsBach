@@ -75,7 +75,8 @@ esc() {
 
 # ordre "<text>"  -> sortida de l'ordre
 ordre() {
-	echo "$*" | timeout 60 nc "$SRV_IP" "$SRV_PORT" 2>/dev/null
+	# "@usuari" al davant perquè el registre sàpiga qui ha fet cada canvi
+	echo "@${REMOTE_USER:-web} $*" | timeout 60 nc "$SRV_IP" "$SRV_PORT" 2>/dev/null
 }
 
 SRV_PROMPT="$(echo "prompt" | timeout 3 nc "$SRV_IP" "$SRV_PORT" 2>/dev/null)"
@@ -238,6 +239,9 @@ EOF
 	nav_item wan wan/wan.cgi "WAN"
 	nav_item lan lan/lan.cgi "LAN"
 	nav_item enrutar enrutar/enrutar.cgi "Enrutar"
+	echo '    <span class="nav-sep" aria-hidden="true"></span>'
+	nav_item copies sistema/copies.cgi "Copias"
+	nav_item registre sistema/registre.cgi "Registro"
 	cat <<EOF
   </nav>
   <div class="rail-peu">

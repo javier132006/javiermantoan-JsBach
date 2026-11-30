@@ -24,5 +24,6 @@ while true; do
 		break
 	fi
 
-	echo "$cmd" | nc $IP 1234
+	# "@usuari" perquè el registre d'ordres sàpiga qui l'ha executada
+	echo "@${USER:-cli} $cmd" | nc $IP 1234
 done

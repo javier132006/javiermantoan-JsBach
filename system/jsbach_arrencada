@@ -1,0 +1,19 @@
+#!/bin/bash
+######################################################################
+###  En arrencar l'equip torna a iniciar els mòduls que estaven actius
+###  (els que es van iniciar i no s'han aturat: $FITXER_ACTIUS).
+###  Ho executa el servei jsbach_arrencada.service.
+######################################################################
+
+DIR_SYSTEM="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$DIR_SYSTEM/../scripts/utils/variables.conf"
+
+[[ -s "$FITXER_ACTIUS" ]] || { echo "Cap mòdul per iniciar"; exit 0; }
+
+# L'ordre importa: primer la sortida a Internet, després la LAN i per últim el NAT
+for modul in wan lan enrutar; do
+	grep -qx "$modul" "$FITXER_ACTIUS" || continue
+	echo "Iniciant $modul..."
+	# Passa per jsbach_cli perquè quede al registre (usuari "arrencada")
+	echo "@arrencada $modul iniciar" | "$DIR_SYSTEM/jsbach_cli"
+done

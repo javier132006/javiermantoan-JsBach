@@ -1,16 +1,75 @@
 #!/bin/bash
 
 source /usr/local/JSBach/scripts/utils/variables.conf
-	
 
-MSG="[ wan  enrutar  lan ]"#nou_comand
+
+MSG="[ wan  enrutar  lan  copies  registre  arrencada ]" #nou_comand
 MSG_ERROR="Error: opcio desconeguda falta $MSG"
 
+######################################################################
+###  Registre d'ordres i mòduls actius
+######################################################################
+
+# Ordres que canvien alguna cosa (les de consulta no es registren)
+fnc_es_canvi() {
+	[[ "$1" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar)( |$) ]] && return 0
+	[[ "$1" =~ ^(wan|lan|enrutar)\ +configurar\ .*(guardar|modificar|esborrar) ]] && return 0
+	[[ "$1" =~ ^copies\ +(crear|restaurar)( |$) ]] && return 0
+	return 1
+}
+
+# fnc_registre <usuari> <ordre> <sortida>
+fnc_registre() {
+	local resultat
+	resultat="$(echo "$3" | grep -m1 '^Error:')"
+	[[ -z "$resultat" ]] && resultat="OK"
+	mkdir -p "$DIR_REGISTRE"
+	echo "$(date '+%Y-%m-%d %H:%M:%S')|$1|${2//|//}|${resultat//|//}" >> "$FITXER_REGISTRE"
+	# Només es guarden les últimes MAX_REGISTRE línies
+	if (( $(wc -l < "$FITXER_REGISTRE") > MAX_REGISTRE + 200 )); then
+		tail -n "$MAX_REGISTRE" "$FITXER_REGISTRE" > "$FITXER_REGISTRE.tmp" && mv "$FITXER_REGISTRE.tmp" "$FITXER_REGISTRE"
+	fi
+}
+
+# Recorda quins mòduls estan iniciats per tornar-los a iniciar en arrencar l'equip
+fnc_actualitza_actius() { # <modul> <iniciar|aturar> <sortida>
+	echo "$3" | grep -q '^Error:' && return
+	mkdir -p "$DIR_DADES"
+	touch "$FITXER_ACTIUS"
+	grep -vx "$1" "$FITXER_ACTIUS" > "$FITXER_ACTIUS.tmp"
+	[[ "$2" == "iniciar" ]] && echo "$1" >> "$FITXER_ACTIUS.tmp"
+	mv "$FITXER_ACTIUS.tmp" "$FITXER_ACTIUS"
+}
+
+######################################################################
+###  MAIN
+######################################################################
+
 read ordre
+
+# Usuari opcional al davant: "@usuari ordre..." (la web hi posa l'usuari que ha entrat)
+Usuari="cli"
+if [[ "$ordre" == @* ]]; then
+	Usuari="${ordre%% *}"
+	Usuari="${Usuari#@}"
+	[[ "$Usuari" =~ ^[A-Za-z0-9_.-]{1,32}$ ]] || Usuari="?"
+	[[ "$ordre" == *" "* ]] && ordre="${ordre#* }" || ordre=""
+fi
+
 if [[ -n $ordre ]]; then
 	Comando=$(echo $ordre | awk '{print $1}')
 	Arguments=$(echo $ordre | awk '{for (i=2; i<=NF; ++i)  printf $i " " }')
+	ordre_neta="$(echo $ordre)"
 
+	# Còpia de seguretat automàtica abans de canviar la configuració
+	if [[ "$ordre_neta" =~ ^(wan|lan)\ +configurar\ .*(guardar|modificar|esborrar) ]]; then
+		"$DIR_COPIES/copies" crear >/dev/null 2>&1
+	fi
+
+	# La sortida va a un fitxer temporal (no a una canonada) perquè un procés que
+	# quede en segon pla, com dhcpcd, no deixe la connexió penjada
+	Sortida_tmp="$(mktemp)"
+	{
 	case "$Comando" in
 	"prompt")
 		echo "$PROMPT""_v""$VERSIO"
@@ -24,6 +83,19 @@ if [[ -n $ordre ]]; then
 	"lan")
 		"$DIR_LAN/lan" $Arguments
 		;;
+	"copies")
+		"$DIR_COPIES/copies" $Arguments
+		;;
+	"registre")
+		# registre [n]: últimes n ordres registrades (per defecte 100)
+		n="${Arguments%% *}"
+		[[ "$n" =~ ^[0-9]{1,4}$ ]] || n=100
+		[[ -f "$FITXER_REGISTRE" ]] && tail -n "$n" "$FITXER_REGISTRE"
+		;;
+	"arrencada")
+		# Mòduls que s'iniciaran en arrencar l'equip
+		[[ -f "$FITXER_ACTIUS" ]] && cat "$FITXER_ACTIUS"
+		;;
 	#nova funcio
 	"help")
 		echo "$MSG"
@@ -32,5 +104,16 @@ if [[ -n $ordre ]]; then
 		echo "$MSG_ERROR"
 		;;
 	esac
+	} > "$Sortida_tmp"
+	Sortida="$(cat "$Sortida_tmp")"
+	rm -f "$Sortida_tmp"
+	[[ -n "$Sortida" ]] && echo "$Sortida"
+
+	if fnc_es_canvi "$ordre_neta"; then
+		fnc_registre "$Usuari" "$ordre_neta" "$Sortida"
+		if [[ "$ordre_neta" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar) ]]; then
+			fnc_actualitza_actius "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$Sortida"
+		fi
+	fi
 fi
 

@@ -83,6 +83,7 @@ code, .mono { font-family: var(--mono); font-size: .92em; }
 .rail nav a:hover { background: #263A3F; color: #fff; }
 .rail nav a[aria-current="page"] { background: #263A3F; color: #fff; border-left-color: #6BC3A0; border-radius: 0 6px 6px 0; }
 .rail-usuari { margin-top: 6px !important; color: #8FA6A6; }
+.nav-sep { height: 1px; background: #33474C; margin: 10px 10px; }
 .rail-peu { margin-top: auto; font-size: .8rem; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
 
 .contingut { padding: 32px clamp(16px, 4vw, 48px) 64px; max-width: 1160px; width: 100%; }
@@ -153,6 +154,7 @@ a.node:hover { border-color: var(--petroli); }
 .dades dd { margin: 0; font-family: var(--mono); font-size: .9rem; overflow-wrap: anywhere; }
 
 /* Resumen de módulos en el panel */
+.ajuda.arrencada { margin: -14px 0 24px; }
 .modul { display: flex; flex-direction: column; gap: 12px; }
 .modul .peu { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .modul .motiu { color: var(--tinta-2); font-size: .9rem; margin: 0; }
@@ -166,6 +168,8 @@ td.mono { font-family: var(--mono); font-size: .88rem; }
 td.accions-fila { text-align: right; white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 .buit { color: var(--tinta-2); padding: 18px 0 6px; }
+.nowrap { white-space: nowrap; }
+.motiu-registre { color: var(--tinta-2); font-size: .85rem; margin-left: 6px; }
 .vid { display: inline-block; min-width: 2.2em; text-align: center; font-family: var(--mono); font-weight: 700;
        padding: 1px 6px; border-radius: 4px; background: var(--info-fons); }
 
@@ -277,6 +281,7 @@ dialog .accions { justify-content: flex-end; margin-top: 8px; }
   .marca { padding: 0; }
   .rail nav { flex-direction: row; flex-wrap: wrap; }
   .rail nav a { border-left: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; padding: 6px 10px; }
+  .nav-sep { display: none; }
   .rail nav a[aria-current="page"] { border-bottom-color: #6BC3A0; border-radius: 6px 6px 0 0; }
   .rail-peu { margin: 0; width: 100%; padding: 0; }
   .contingut { padding: 22px 16px 48px; }

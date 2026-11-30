@@ -226,6 +226,39 @@ fnc_usuari_web() {
 	echo "✅ Usuari web '$usuari' desat"
 }
 
+fnc_desinstala() {
+	### Treu els serveis i la web. No esborra els fitxers ni les dades.
+	echo "⚠️  Això aturarà els mòduls de JSBach, traurà els serveis i la interfície web."
+	echo "   Els fitxers ($DESTI_FINAL), les còpies i el registre es conserven."
+	read -r -p "Escriu SI per continuar: " resposta
+	[[ "$resposta" == "SI" ]] || { echo "Cancel·lat"; exit 0; }
+
+	# Primer s'aturen els mòduls perquè l'equip recupere la xarxa normal (NetworkManager)
+	if [[ -x "$DESTI_FINAL/system/jsbach_cli" ]]; then
+		for modul in enrutar lan wan; do
+			echo "🛑 Aturant $modul..."
+			echo "@desinstal·lador $modul aturar" | "$DESTI_FINAL/system/jsbach_cli" | grep -v '^fnc_' | grep -v '^net\.'
+		done
+	fi
+
+	systemctl disable --now jsbach_arrencada jsbach_srv >/dev/null 2>&1
+	rm -f "$SERVICE_DEST" "$ARRENCADA_DEST"
+	systemctl daemon-reload
+	echo "✅ Serveis trets"
+
+	if command -v a2dissite >/dev/null; then
+		a2dissite -q "$(basename "$APACHE_SITE_DEST" .conf)" 2>/dev/null
+		rm -f "$APACHE_SITE_DEST" "$APACHE_HTPASSWD"
+		sed -i "/^Listen $APACHE_PORT\$/d" /etc/apache2/ports.conf
+		systemctl reload apache2 2>/dev/null || systemctl restart apache2
+		echo "✅ Interfície web treta (i els seus usuaris)"
+	fi
+
+	echo
+	echo "JSBach desinstal·lat. Si també vols esborrar les dades:"
+	echo "   sudo rm -r $DESTI_FINAL /var/lib/jsbach /var/log/jsbach"
+}
+
 fnc_instala_servei() {
 	### activar JSBach
 	echo "✅ Activant JSBach..."
@@ -235,9 +268,16 @@ fnc_instala_servei() {
 	chmod 644 "$SERVICE_DEST"
 	chown root:root "$SERVICE_DEST"
 
+	# Servei d'arrencada: no s'inicia ara, només en encendre l'equip
+	sed "s|/usr/local/JSBach|$DESTI_FINAL|g" "$ARRENCADA_SOURCE" > "$ARRENCADA_DEST"
+	chmod 644 "$ARRENCADA_DEST"
+	chown root:root "$ARRENCADA_DEST"
+
 	systemctl daemon-reload
 	systemctl enable jsbach_srv >/dev/null 2>&1
+	systemctl enable jsbach_arrencada >/dev/null 2>&1
 	systemctl restart jsbach_srv
+	echo "✅ En arrencar l'equip s'iniciaran els mòduls que estiguen actius"
 
 	if systemctl is-active --quiet jsbach_srv; then
 		echo "✅ Servei jsbach_srv en marxa (port 1234)"
@@ -253,8 +293,8 @@ fnc_instala_servei() {
 ###  Main
 ######################################################################
 
-if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w|u|d)$ ) ]]; then
-	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w | -u | -d ])" >&2
+if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w|u|d|x)$ ) ]]; then
+	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w | -u | -d | -x ])" >&2
 	exit 1
 fi
 
@@ -292,6 +332,9 @@ case "$OPCIO_1" in
 -d)
 	fnc_inicialitza_dades
 	;;
+-x)
+	fnc_desinstala
+	;;
 *)
 	echo "-f sols instal·la els fitxer"
 	echo "-a sols instal·la les aplicacion amb apt"
@@ -299,5 +342,6 @@ case "$OPCIO_1" in
 	echo "-w sols configura la interfície web a Apache"
 	echo "-d sols crea la base de dades i la configuració WAN d'aquest equip (si no existeixen)"
 	echo "-u [usuari] crea un usuari de la web o en canvia la contrasenya (per defecte: $APACHE_USUARI_WEB)"
+	echo "-x desinstal·la: atura els mòduls i treu els serveis i la web (conserva les dades)"
 	;;
 esac

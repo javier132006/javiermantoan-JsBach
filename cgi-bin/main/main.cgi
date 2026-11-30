@@ -13,6 +13,7 @@ if [[ $SRV_OK -eq 1 ]]; then
 	read -r P_MODE P_INT P_IP P_PE P_DNS <<< "$(ordre "wan configurar mostrar parametres")"
 	ENR_ESTAT="$(estat_de enrutar)"
 	LAN_SORTIDA="$(ordre "lan estat")"
+	ARRENCADA="$(ordre "arrencada" | tr '\n' ' ')"
 else
 	WAN_ESTAT="SENSE_SERVEI"; ENR_ESTAT="SENSE_SERVEI"
 fi
@@ -73,6 +74,14 @@ cat <<EOF
     <span class="node-det">${N_VLAN:-0} VLAN, ${N_PORTS:-0} puertos</span>
   </a>
 </section>
+<p class="ajuda arrencada">$(
+	noms=""
+	for m in wan lan enrutar; do
+		[[ " $ARRENCADA " == *" $m "* ]] && noms+="${noms:+, }$(case $m in wan) echo WAN;; lan) echo LAN;; enrutar) echo Enrutar;; esac)"
+	done
+	if [[ -n "$noms" ]]; then echo "Al encender el equipo se iniciarán automáticamente: <strong>$noms</strong>."
+	else echo "Al encender el equipo no se iniciará ningún módulo: se inician automáticamente los que estén en marcha."; fi
+)</p>
 
 <div class="graella">
   <section class="bloc modul">
