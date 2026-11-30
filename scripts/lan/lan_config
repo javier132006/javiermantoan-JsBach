@@ -1,0 +1,28 @@
+#!/bin/bash
+
+######################################################################
+###  Configurar Guardar
+######################################################################
+
+fnc_lan_config_vlan_opcio1() {
+	echo fnc_lan_config_vlan_opcio1
+	
+	echo ""
+	echo $VARIABLE_EXEMPLE
+}
+
+fnc_lan_config_vlan_opcio2() {
+	echo fnc_lan_config_vlan_opcio2
+}
+
+######################################################################
+###  Configurar Mostrar
+######################################################################
+
+fnc_lan_config_lan_opcio1() {
+	echo fnc_lan_config_lan_opcio1
+}
+
+fnc_lan_config_lan_opcio2() {
+	echo fnc_lan_config_lan_opcio2
+}

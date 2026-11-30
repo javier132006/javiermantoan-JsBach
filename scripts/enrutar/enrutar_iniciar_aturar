@@ -3,28 +3,36 @@
 ######################################################################
 ###  Iniciar
 ######################################################################
-
-
-source "$SCRIPT_DIR/usr/local/JSBach/scripts/wan/wan.conf"
-
 fnc_enrutar_iniciar() {
-	if [ "$(cat /proc/sys/net/ipv4/ip_forward)" = "1" ]; then
-		echo "Ya está active el enrutamiento"
-	else
-		ip a a 10.0.1.1/24 dev "$LAN_INT"
-		ip l s dev "$LAN_INT" up
-		sysctl -w net.ipv4.ip_forward=1
-		iptables -t nat -A POSTROUTING -o "$WAN_INT" -j MASQUERADE
+
+	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
+
+	if [ "$RESULTAT" = "$ACTIVAT" ]; then
+	    echo "Ja esta actiu"
+	    exit 1
 	fi
+	
+	source $DIR_WAN/wan.conf
+	sysctl -w net.ipv4.ip_forward=1
+	iptables -t nat -A POSTROUTING -o  $WAN_INT -j MASQUERADE
+	
+
 }
 
+######################################################################
+###  Aturar
+######################################################################
 fnc_enrutar_aturar() {
-	if [ "$(cat /proc/sys/net/ipv4/ip_forward)" = "1" ]; then
-		iptables -t nat -D POSTROUTING -o "$WAN_INT" -j MASQUERADE
-		sysctl -w net.ipv4.ip_forward=0
-		ip a d 10.0.1.1/24 dev "$LAN_INT"
-		ip l s dev "$LAN_INT" down
-	else
-		echo "Ya está inactive el enrutamiento"
+	
+	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
+
+	if [ "$RESULTAT" = "$DESACTIVAT" ]; then
+	    echo "Ja esta desactivat"
+	    exit 1
 	fi
+	
+	source $DIR_WAN/wan.conf
+	sysctl -w net.ipv4.ip_forward=0
+	iptables -t nat -D POSTROUTING -o $WAN_INT   -j MASQUERADE
+
 }
