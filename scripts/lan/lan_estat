@@ -4,5 +4,10 @@
 ###  Estat
 ######################################################################
 fnc_lan_estat() {
-	echo fnc_lan_estat
+	# La LAN està activa si existeix el bridge br0
+	if [[ -e /sys/class/net/br0 ]]; then
+		echo "$ACTIVAT"
+	else
+		echo "$DESACTIVAT"
+	fi
 }

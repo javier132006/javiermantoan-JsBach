@@ -21,12 +21,12 @@ if [[ $SRV_OK -eq 1 ]]; then
 			RESULTAT="$(avis error "No se ha iniciado la WAN" "La interfaz guardada <code>$(esc "${G_INT:-ninguna}")</code> no existe en este equipo. Elige otra en «Cambiar configuración» y guárdala.")"
 		else
 			SORTIDA="$(ordre "wan iniciar")"
-			RESULTAT="$(avis info "Orden de inicio enviada a la WAN" "Comprueba el estado más abajo. En modo DHCP la dirección puede tardar unos segundos en asignarse.")$(sortida_script "$SORTIDA")"
+			RESULTAT="$(avis_ordre "$SORTIDA" "WAN iniciada" "Comprueba el estado más abajo. En modo DHCP la dirección puede tardar unos segundos en asignarse." "No se ha iniciado la WAN")"
 		fi
 		;;
 	aturar)
 		SORTIDA="$(ordre "wan aturar")"
-		RESULTAT="$(avis info "Orden de parada enviada a la WAN" "Se ha devuelto el control de la red a NetworkManager.")$(sortida_script "$SORTIDA")"
+		RESULTAT="$(avis_ordre "$SORTIDA" "WAN detenida" "Se ha devuelto el control de la red a NetworkManager." "No se ha detenido la WAN")"
 		;;
 	configurar)
 		mode="$(param mode)"
@@ -143,7 +143,7 @@ cat <<EOF
   <h2>Cambiar configuración</h2>
 EOF
 if [[ "$ESTAT" == "$ACTIVAT" ]]; then
-	avis info "La WAN está activa" "Detenla antes de guardar cambios: al detenerse, el script usa la configuración guardada para deshacer la actual."
+	avis info "La WAN está activa" "Puedes guardar cambios: al detenerla se deshará la configuración con la que se inició, y la nueva se aplicará al iniciarla otra vez."
 fi
 
 dhcp_chk=""; manual_chk=""

@@ -112,6 +112,19 @@ error_script() {
 	echo "$1" | sed -n 's/^Error: *//p'
 }
 
+# avis_ordre <sortida> <titol ok> <detall ok> <titol error>
+# Avís segons si el script ha retornat "Error: ..." o no, més la sortida plegada
+avis_ordre() {
+	local motiu
+	motiu="$(error_script "$1")"
+	if [[ -n "$motiu" ]]; then
+		avis error "$4" "$(esc "$motiu")"
+	else
+		avis info "$2" "$3"
+	fi
+	sortida_script "$1"
+}
+
 # ports_inexistents -> interfícies de bridge_ports que no existeixen en aquest equip
 ports_inexistents() {
 	local i

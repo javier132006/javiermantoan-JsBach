@@ -106,6 +106,14 @@ fnc_lan_inici_bd
 
 source "$DIR_WAN/wan.conf"
 
+# Si la WAN està en marxa, aturar i estat han de fer servir la configuració
+# amb què es va iniciar, no la que s'haja guardat després
+WAN_APLICADA="$DIR_RUN/wan.aplicada"
+if [[ ( "$1" == "aturar" || "$1" == "estat" ) && -f "$WAN_APLICADA" ]]; then
+	unset WAN_MODE WAN_INT WAN_IP_MASC WAN_PE WAN_DNS
+	source "$WAN_APLICADA"
+fi
+
 MSG="Error: opcio desconeguda falta [ iniciar | aturar | configurar | estat ]"
 
 # Comprovem que hi hagi almenys un argument

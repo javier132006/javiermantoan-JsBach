@@ -5,7 +5,16 @@
 ######################################################################
 fnc_lan_iniciar() {
 	echo fnc_lan_iniciar
-	
+
+	[[ -e /sys/class/net/br0 ]] && error "la LAN ja està iniciada (br0 existeix); atura-la primer"
+
+	# Tots els ports de la base de dades han d'existir en aquest equip
+	local falten="" i
+	for i in $(sqlite3 "$DIR_BD/$BD" "SELECT interface FROM bridge_ports;"); do
+		existeix_iface "$i" || falten+="$i "
+	done
+	[[ -n "$falten" ]] && error "aquests ports de la base de dades no existeixen en aquest equip: ${falten% }; treu-los primer"
+
 	###########################
 	###  Vlans
 	###########################
@@ -52,7 +61,9 @@ fnc_lan_iniciar() {
 ######################################################################
 fnc_lan_aturar() {
 	echo fnc_lan_aturar
-	
+
+	[[ -e /sys/class/net/br0 ]] || error "la LAN ja està aturada (br0 no existeix)"
+
 	###########################
 	###  Vlans
 	###########################

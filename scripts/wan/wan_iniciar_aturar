@@ -5,7 +5,20 @@
 ######################################################################
 fnc_wan_iniciar() {
 	#echo fnc_wan_iniciar
-	
+
+	if [[ -f "$WAN_APLICADA" ]]; then
+		error "la WAN ja està iniciada (amb $(grep '^WAN_INT=' "$WAN_APLICADA" | cut -d= -f2)); atura-la primer"
+	fi
+	if [[ "$("$DIR_WAN/wan" estat | head -n 1)" == "$ACTIVAT" ]]; then
+		error "la WAN ja està activa; atura-la primer"
+	fi
+	existeix_iface "$WAN_INT" || error "la interfície WAN '$WAN_INT' no existeix en aquest equip; configura'n una altra"
+	[[ "$WAN_MODE" == "dhcp" || "$WAN_MODE" == "manual" ]] || error "la WAN no està configurada (mode '$WAN_MODE')"
+
+	# Guardem amb quina configuració s'inicia per poder-la desfer després
+	mkdir -p "$DIR_RUN"
+	cp "$DIR_WAN/wan.conf" "$WAN_APLICADA"
+
 	case "$WAN_MODE" in
 	dhcp)
 		nmcli networking off
@@ -35,6 +48,14 @@ fnc_wan_iniciar() {
 fnc_wan_aturar() {
 	#echo fnc_wan_aturar
 
+	# Les variables WAN_* ja són les de la configuració aplicada (si n'hi ha)
+	if [[ ! -f "$WAN_APLICADA" ]] && systemctl is-active --quiet NetworkManager; then
+		error "la WAN ja està aturada (NetworkManager controla la xarxa)"
+	fi
+	if [[ ! -f "$WAN_APLICADA" ]]; then
+		echo "Avís: no consta amb quina configuració es va iniciar; s'atura amb la configuració guardada ($WAN_INT)"
+	fi
+
 	case "$WAN_MODE" in
 	dhcp)
 		dhcpcd -k "$WAN_INT"
@@ -52,8 +73,9 @@ fnc_wan_aturar() {
 		sysctl -w net.ipv6.conf.all.disable_ipv6=0
 		sysctl -w net.ipv6.conf.default.disable_ipv6=0
 		systemctl start NetworkManager
-		nmcli networking on		
+		nmcli networking on
 		;;
 	esac
 
+	rm -f "$WAN_APLICADA"
 }

@@ -21,7 +21,7 @@ if [[ $SRV_OK -eq 1 ]]; then
 			elif [[ "$DESPRES" == "$ACTIVAT" ]]; then
 				RESULTAT="$(avis ok "Enrutamiento iniciado" "La LAN ya puede salir a Internet a través de la WAN.")"
 			else
-				RESULTAT="$(avis error "El enrutamiento no se ha activado" "Revisa la salida del script.")"
+				motiu="$(error_script "$SORTIDA")"; RESULTAT="$(avis error "El enrutamiento no se ha activado" "${motiu:+$(esc "$motiu")}")"
 			fi
 		else
 			if [[ "$ABANS" == "$DESACTIVAT" ]]; then

@@ -41,16 +41,16 @@ if [[ $SRV_OK -eq 1 ]]; then
 			RESULTAT="$(avis error "No se ha iniciado la LAN" "La base de datos tiene puertos que no existen en este equipo: <code>$(esc "$FALTEN")</code>. Quítalos del bridge o cámbialos antes de iniciar.")"
 		else
 			SORTIDA="$(ordre "lan iniciar")"
-			RESULTAT="$(avis info "Orden de inicio enviada a la LAN" "Se crea el bridge br0 con sus VLAN y se asignan los puertos.")$(sortida_script "$SORTIDA")"
+			RESULTAT="$(avis_ordre "$SORTIDA" "LAN iniciada" "Se ha creado el bridge br0 con sus VLAN y se han asignado los puertos." "No se ha iniciado la LAN")"
 		fi
 		;;
 	aturar)
 		SORTIDA="$(ordre "lan aturar")"
-		RESULTAT="$(avis info "Orden de parada enviada a la LAN" "Se ha eliminado el bridge br0.")$(sortida_script "$SORTIDA")"
+		RESULTAT="$(avis_ordre "$SORTIDA" "LAN detenida" "Se ha eliminado el bridge br0." "No se ha detenido la LAN")"
 		;;
 	estat)
 		SORTIDA="$(ordre "lan estat")"
-		RESULTAT="$(avis info "Estado devuelto por el script")$(sortida_script "$SORTIDA")"
+		if [[ "$(echo "$SORTIDA" | head -n1)" == "$ACTIVAT" ]]; then RESULTAT="$(avis ok "La LAN está activa" "El bridge br0 existe.")"; else RESULTAT="$(avis info "La LAN está detenida" "El bridge br0 no existe.")"; fi
 		;;
 	configurar)
 		ERRORS=""

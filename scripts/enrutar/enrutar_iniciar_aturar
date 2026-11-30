@@ -13,9 +13,15 @@ fnc_enrutar_iniciar() {
 	fi
 	
 	source $DIR_WAN/wan.conf
+	existeix_iface "$WAN_INT" || error "la interfície WAN '$WAN_INT' no existeix en aquest equip; configura la WAN primer"
+
+	# Guardem sobre quina interfície es fa el NAT per poder-lo treure després
+	mkdir -p "$DIR_RUN"
+	echo "WAN_INT=$WAN_INT" > "$DIR_RUN/enrutar.aplicada"
+
 	sysctl -w net.ipv4.ip_forward=1
 	iptables -t nat -A POSTROUTING -o  $WAN_INT -j MASQUERADE
-	
+
 
 }
 
@@ -31,8 +37,11 @@ fnc_enrutar_aturar() {
 	    exit 1
 	fi
 	
+	# Fem servir la interfície amb què es va iniciar (si en consta)
 	source $DIR_WAN/wan.conf
+	[[ -f "$DIR_RUN/enrutar.aplicada" ]] && source "$DIR_RUN/enrutar.aplicada"
 	sysctl -w net.ipv4.ip_forward=0
 	iptables -t nat -D POSTROUTING -o $WAN_INT   -j MASQUERADE
+	rm -f "$DIR_RUN/enrutar.aplicada"
 
 }

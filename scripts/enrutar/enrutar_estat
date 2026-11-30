@@ -6,6 +6,8 @@
 fnc_enrutar_estat() {
 
 	source $DIR_WAN/wan.conf
+	# Si està en marxa, el NAT és sobre la interfície amb què es va iniciar
+	[[ -f "$DIR_RUN/enrutar.aplicada" ]] && source "$DIR_RUN/enrutar.aplicada"
 	if sysctl -n net.ipv4.ip_forward | grep -q '^1$' && \
 	   iptables -t nat -C POSTROUTING -o $WAN_INT  -j MASQUERADE 2>/dev/null; then
 	    echo "$ACTIVAT"
