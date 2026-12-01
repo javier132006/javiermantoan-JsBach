@@ -27,7 +27,12 @@ if [[ $SRV_OK -eq 1 ]]; then
 	case "$comand" in
 	enviar)
 		SORTIDA="$(ordre "switch enviar $NOM")"
-		RESULTAT="$(avis_ordre "$SORTIDA" "Configuración enviada a $NOM" "Las VLAN y los puertos ya están aplicados en el switch, pero todavía no se han guardado en su memoria: pulsa «Guardar en el switch» para que no se pierdan si se reinicia." "No se ha podido enviar toda la configuración")"
+		if [[ "$(bd "SELECT tipus FROM switchs WHERE nom='$NOM';")" == "cisco" ]]; then
+			desa="pulsa «Guardar en el switch» para que no se pierdan si se reinicia."
+		else
+			desa="guárdala desde la gestión del propio switch (web o consola) para que no se pierda si se reinicia: en este modelo no se puede hacer por SNMP."
+		fi
+		RESULTAT="$(avis_ordre "$SORTIDA" "Configuración enviada a $NOM" "Las VLAN y los puertos ya están aplicados en el switch, pero todavía no se han guardado en su memoria: $desa" "No se ha podido enviar toda la configuración")"
 		;;
 	salvar)
 		SORTIDA="$(ordre "switch salvar $NOM")"
@@ -111,6 +116,9 @@ if [[ $SRV_OK -eq 1 ]]; then
 	COPIES="$(ordre "switch copies $NOM")"
 fi
 
+TIPUS="$(bd "SELECT tipus FROM switchs WHERE nom='$NOM';")"
+# Si el switch no gestiona VLANs per SNMP, l'assignació de ports no es pot editar
+DESACT=""; [[ "$TIPUS" == "basic" ]] && DESACT="disabled"
 declare -A G_U G_T SW_V
 while IFS='|' read -r ifx _ u t; do [[ -n "$ifx" ]] && { G_U[$ifx]=$u; G_T[$ifx]=$t; }; done <<< "$GESTIONATS"
 while IFS='|' read -r v n; do [[ -n "$v" ]] && SW_V[$v]="$n"; done <<< "$VLANS_SWITCH"
@@ -122,13 +130,25 @@ cat <<EOF
 <header class="capcalera">
   <div>
     <h1>$(esc "$NOM") <span class="mono titol-ip">$(esc "$IP")</span></h1>
-    <p>Elige qué VLAN lleva cada puerto, envía la configuración al switch y guárdala para que no se pierda al reiniciarlo.</p>
+    <p>Elige qué VLAN lleva cada puerto, envía la configuración al switch y guárdala para que no se pierda al reiniciarlo.$(
+	case "$TIPUS" in
+	qbridge) echo " En este switch la configuración no se puede guardar por SNMP: después de enviarla, guárdala desde su propia gestión (web o consola)." ;;
+	basic) echo " Este switch solo permite consultar su estado: sus VLAN y puertos se configuran desde su propia gestión." ;;
+	esac)</p>
   </div>
   <div class="accions">
 EOF
 n_gest=$(grep -c . <<< "$GESTIONATS")
-boto_accio "$URL" enviar "Enviar configuración" primari "Se crearán en el switch las VLAN del router que le falten y se configurarán $n_gest puertos. ¿Continuar?"
-boto_accio "$URL" salvar "Guardar en el switch" "" "El switch guardará su configuración actual como configuración de arranque. ¿Continuar?"
+if [[ "$TIPUS" == "basic" ]]; then
+	echo '    <button type="button" class="btn" disabled title="Este switch no permite configurar VLAN por SNMP">Enviar configuración</button>'
+else
+	boto_accio "$URL" enviar "Enviar configuración" primari "Se crearán en el switch las VLAN del router que le falten y se configurarán $n_gest puertos. ¿Continuar?"
+fi
+if [[ "$TIPUS" == "cisco" || -z "$TIPUS" ]]; then
+	boto_accio "$URL" salvar "Guardar en el switch" "" "El switch guardará su configuración actual como configuración de arranque. ¿Continuar?"
+else
+	echo '    <button type="button" class="btn" disabled title="Guardar la configuración por SNMP solo es posible en switchs Cisco IOS">Guardar en el switch</button>'
+fi
 boto_accio "$URL" copia "Copia en JSBach" ""
 cat <<EOF
   </div>
@@ -139,13 +159,14 @@ $RESULTAT
     <h2>Estado $(badge_switch "$ESTAT")</h2>
 EOF
 if [[ "$ESTAT" == "$ACTIVAT" ]]; then
-	IFS='|' read -r d_nom d_model d_temps d_ubic <<< "$DETALL"
+	IFS='|' read -r d_nom d_model d_temps d_ubic _ <<< "$DETALL"
 	cat <<EOF
     <dl class="dades">
       <dt>Nombre en el switch</dt><dd>$(esc "${d_nom:-—}")</dd>
       <dt>Modelo</dt><dd>$(esc "$(model_curt "${d_model:-—}")")</dd>
       <dt>Encendido desde hace</dt><dd>$(esc "${d_temps:-—}")</dd>
       <dt>Ubicación</dt><dd>$(esc "${d_ubic:-—}")</dd>
+      <dt>Gestión</dt><dd>$(esc "$(nom_tipus "$TIPUS")")</dd>
     </dl>
 EOF
 else
@@ -156,7 +177,7 @@ cat <<EOF
   </section>
   <section class="bloc">
     <h2>VLAN</h2>
-    <p class="ajuda">Al enviar la configuración se crean en el switch las VLAN del router que le falten y se les pone el mismo nombre. Las que solo existen en el switch no se tocan.</p>
+    <p class="ajuda">$(if [[ "$TIPUS" == "basic" ]]; then echo "Este switch no tiene ninguna de las MIB de VLAN que usa JSBach (ni la de Cisco IOS ni la estándar Q-BRIDGE), así que sus VLAN solo se pueden cambiar desde su propia gestión."; else echo "Al enviar la configuración se crean en el switch las VLAN del router que le falten y se les pone el mismo nombre. Las que solo existen en el switch no se tocan."; fi)</p>
     <div class="taula-scroll">
     <table>
       <thead><tr><th>VID</th><th>En el router</th><th>En el switch</th></tr></thead>
@@ -171,7 +192,7 @@ while IFS='|' read -r v n; do
 	elif [[ "${SW_V[$v]}" != "$n" && "$v" != "1" ]]; then
 		cel="<span class=\"badge na\"><i class=\"led\"></i>Se renombrará</span> <span class=\"port-rol\">ahora: $(esc "${SW_V[$v]}")</span>"
 	else
-		cel="<span class=\"badge on\"><i class=\"led\"></i>Igual</span>$([[ "$v" == "1" && "${SW_V[$v]}" != "$n" ]] && echo " <span class=\"port-rol\">($(esc "${SW_V[$v]}"); la VLAN 1 de Cisco no se renombra)</span>")"
+		cel="<span class=\"badge on\"><i class=\"led\"></i>Igual</span>$([[ "$v" == "1" && "${SW_V[$v]}" != "$n" ]] && echo " <span class=\"port-rol\">($(esc "${SW_V[$v]}"); la VLAN 1 no se renombra)</span>")"
 	fi
 	echo "        <tr><td><span class=\"vid\">$(esc "$v")</span></td><td>$(esc "$n")</td><td>$cel</td></tr>"
 done <<< "$VLANS_ROUTER"
@@ -214,8 +235,8 @@ fila_port() { # <ifindex> <nom> <enllaç|""> <ara_text> [mode vlan nativa del sw
           <td class="mono"><strong>$(esc "$port")</strong><input type="hidden" name="p${ifx}_nom" value="$(esc "$port")"></td>
           <td class="nowrap">$led</td>
           <td>$ara</td>
-          <td><select name="p${ifx}_untag" aria-label="VLAN sin etiqueta de $(esc "$port")">$(opcions_vlan "$u")</select></td>
-          <td><input type="text" name="p${ifx}_tags" value="$(esc "$t")" placeholder="ninguna" pattern="^(0|\d{1,4}(-\d{1,4})?(,\d{1,4}(-\d{1,4})?)*)?$" aria-label="VLAN etiquetadas de $(esc "$port")"></td>
+          <td><select name="p${ifx}_untag" aria-label="VLAN sin etiqueta de $(esc "$port")" $DESACT>$(opcions_vlan "$u")</select></td>
+          <td><input type="text" name="p${ifx}_tags" value="$(esc "$t")" placeholder="ninguna" pattern="^(0|\d{1,4}(-\d{1,4})?(,\d{1,4}(-\d{1,4})?)*)?$" aria-label="VLAN etiquetadas de $(esc "$port")" $DESACT></td>
         </tr>
 EOF
 }
@@ -230,7 +251,9 @@ EOF
 if [[ -n "$PORTS_SWITCH" ]]; then
 	while IFS='|' read -r ifx port enllac mode vlan nativa; do
 		[[ "$ifx" =~ ^[0-9]+$ ]] || continue
-		if [[ "$mode" == "trunk" ]]; then ara="Troncal, nativa $(esc "$nativa")"; else ara="Acceso, VLAN $(esc "$vlan")"; fi
+		if [[ "$TIPUS" == "basic" ]]; then ara='<span class="port-rol">sin datos de VLAN</span>'
+		elif [[ "$mode" == "trunk" ]]; then ara="Troncal, sin etiqueta $(esc "$nativa")"
+		else ara="Acceso, VLAN $(esc "$vlan")"; fi
 		fila_port "$ifx" "$port" "$enllac" "$ara" "$mode" "$vlan" "$nativa"
 	done <<< "$PORTS_SWITCH"
 elif [[ -n "$GESTIONATS" ]]; then
@@ -244,7 +267,7 @@ cat <<EOF
       </tbody>
     </table>
     </div>
-    $([[ -n "$PORTS_SWITCH" || -n "$GESTIONATS" ]] && echo '<button type="submit" class="btn primari">Guardar asignación de puertos</button>')
+    $([[ ( -n "$PORTS_SWITCH" || -n "$GESTIONATS" ) && "$TIPUS" != "basic" ]] && echo '<button type="submit" class="btn primari">Guardar asignación de puertos</button>')
   </form>
 </section>
 

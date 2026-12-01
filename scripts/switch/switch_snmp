@@ -45,6 +45,16 @@ OID_CC_STATE=".1.3.6.1.4.1.9.9.96.1.1.1.1.10"
 OID_CC_FAIL_CAUSE=".1.3.6.1.4.1.9.9.96.1.1.1.1.13"
 OID_CC_ROWSTATUS=".1.3.6.1.4.1.9.9.96.1.1.1.1.14"
 
+OID_SYS_OBJECTID=".1.3.6.1.2.1.1.2.0"
+
+# BRIDGE-MIB i Q-BRIDGE-MIB (RFC 4363): estàndard per a switchs que no són Cisco IOS
+OID_BASEPORT_IFINDEX=".1.3.6.1.2.1.17.1.4.1.2"
+OID_QB_NAME=".1.3.6.1.2.1.17.7.1.4.3.1.1"
+OID_QB_EGRESS=".1.3.6.1.2.1.17.7.1.4.3.1.2"
+OID_QB_UNTAG=".1.3.6.1.2.1.17.7.1.4.3.1.4"
+OID_QB_ROWSTATUS=".1.3.6.1.2.1.17.7.1.4.3.1.5"
+OID_QB_PVID=".1.3.6.1.2.1.17.7.1.4.5.1.1"
+
 SNMP_OPC=(-t 2 -r 1)
 
 ######################################################################
@@ -94,6 +104,30 @@ s_walk() {
 		echo "${oid#"$base".} $valor"
 	done
 }
+# Valor que és un OID, en format numèric (p.ex. sysObjectID)
+s_get_oid() { snmpget "${SNMP_OPC[@]}" -Onqv "$SW_IP" "$1" 2>/dev/null; }
+# El switch té alguna fila sota aquest OID? (per saber quines MIB suporta)
+s_te_taula() {
+	local o
+	o="$(snmpgetnext "${SNMP_OPC[@]}" -Onq "$SW_IP" "$1" 2>/dev/null | awk '{print $1}')"
+	[[ "$o" == "$1".* ]]
+}
+# Recorregut de valors binaris (mapes de ports): "sufix HEX" en majúscules i sense espais.
+# snmpwalk parteix els valors llargs en diverses línies: les ajuntem.
+s_walk_hex() {
+	local base=$1
+	snmpwalk "${SNMP_OPC[@]}" -Onqx "$SW_IP" "$base" 2>/dev/null | awk -v b="$base" '
+		/^\./ { if (k != "") print k, v; k = ""; v = ""
+		        if (index($1, b ".") != 1) next
+		        k = substr($1, length(b) + 2); $1 = ""; v = $0; next }
+		{ if (k != "") v = v " " $0 }
+		END { if (k != "") print k, v }' |
+		while read -r k v; do
+			v="${v//\"/}"; v="${v// /}"
+			echo "$k ${v^^}"
+		done
+}
+
 # Escriure: s_set oid tipus valor [oid tipus valor ...] (en una sola petició)
 s_set() { snmpset "${SNMP_OPC[@]}" -Oq "$SW_IP" "$@" 2>&1 >/dev/null; }
 
@@ -112,6 +146,24 @@ fnc_mapa_vlans() {
 		bytes[b / 8]=$((bytes[b / 8] | (128 >> (b % 8))))
 	done
 	for ((i = 0; i < 128; i++)); do printf '%02X' "${bytes[i]}"; done
+}
+
+# Mapes de ports (PortList de Q-BRIDGE): el primer bit del primer byte és el port 1
+# fnc_port_al_mapa <hex> <port> -> cert si el port hi és
+fnc_port_al_mapa() {
+	local hex=$1 p=$(($2 - 1)) b
+	b="${hex:$((p / 8 * 2)):2}"
+	[[ -n "$b" ]] && (((16#$b & (128 >> (p % 8))) != 0))
+}
+# fnc_posa_port <hex> <port> <0|1> -> hex amb el bit del port canviat (allarga si cal)
+fnc_posa_port() {
+	local hex=$1 p=$(($2 - 1)) val=$3 i b
+	local nbytes=$((${#hex} / 2)) cal=$((p / 8 + 1))
+	while ((nbytes < cal)); do hex+="00"; ((nbytes++)); done
+	i=$((p / 8 * 2))
+	b=$((16#${hex:$i:2}))
+	if [[ "$val" == "1" ]]; then b=$((b | (128 >> (p % 8)))); else b=$((b & ~(128 >> (p % 8)) & 255)); fi
+	printf '%s%02X%s' "${hex:0:$i}" "$b" "${hex:$((i + 2))}"
 }
 
 # Temps encès llegible a partir de centèsimes de segon

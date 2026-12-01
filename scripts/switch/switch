@@ -15,6 +15,7 @@ fnc_switch_inici_bd
 
 source "$DIR_SWITCH/switch_config"
 source "$DIR_SWITCH/switch_snmp"
+source "$DIR_SWITCH/switch_qbridge"
 source "$DIR_SWITCH/switch_accions"
 
 ######################################################################

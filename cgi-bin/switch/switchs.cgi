@@ -63,7 +63,7 @@ cat <<EOF
 <header class="capcalera">
   <div>
     <h1>Switchs</h1>
-    <p>Switchs Cisco gestionados por SNMPv3. Pulsa la IP de un switch para configurar sus puertos, enviarle las VLAN del router y guardar su configuración.</p>
+    <p>Switchs gestionados por SNMPv3: Cisco IOS y cualquier switch con la MIB estándar Q-BRIDGE. Pulsa la IP de un switch para configurar sus puertos, enviarle las VLAN del router y guardar su configuración.</p>
   </div>
   <div class="accions">
     <a class="btn primari" href="#nou">Añadir switch</a>
@@ -84,8 +84,8 @@ while IFS='|' read -r nom ip usuari nivell nports; do
 	es_nom "$nom" || continue
 	estat="${ESTAT[$nom]}"
 	if [[ "$estat" == "$ACTIVAT" ]]; then
-		IFS='|' read -r d_nom d_model d_temps _ <<< "${DETALL[$nom]}"
-		detall="$(esc "$(model_curt "${d_model:-—}")")<br><span class=\"port-rol\">encendido desde hace $(esc "$d_temps")</span>"
+		IFS='|' read -r d_nom d_model d_temps _ d_tipus <<< "${DETALL[$nom]}"
+		detall="$(esc "$(model_curt "${d_model:-—}")")<br><span class=\"port-rol\">$(esc "$(nom_tipus "$d_tipus")"), encendido desde hace $(esc "$d_temps")</span>"
 	else
 		detall="<span class=\"port-rol\">$(esc "$(motiu_switch "$estat" "$ip")")</span>"
 	fi

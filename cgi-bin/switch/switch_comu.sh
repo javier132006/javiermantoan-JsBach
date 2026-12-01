@@ -19,6 +19,16 @@ badge_switch() {
 	esac
 }
 
+# nom_tipus <cisco|qbridge|basic> -> com es gestiona el switch
+nom_tipus() {
+	case "$1" in
+	cisco) echo "Cisco IOS (VTP)" ;;
+	qbridge) echo "Estándar (Q-BRIDGE-MIB)" ;;
+	basic) echo "Solo estado (sin gestión de VLAN por SNMP)" ;;
+	*) echo "Sin detectar" ;;
+	esac
+}
+
 # motiu_switch <estat> <ip> -> explicació en castellà quan el switch no està actiu
 motiu_switch() {
 	case "$1" in

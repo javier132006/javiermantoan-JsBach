@@ -1,9 +1,29 @@
 #!/bin/bash
 
 ######################################################################
+###  Tipus de switch, segons el que respon:
+###   cisco   -> Cisco IOS (CISCO-VTP-MIB): VLANs, ports i desar
+###   qbridge -> estàndard Q-BRIDGE-MIB: VLANs i ports (desar no és estàndard)
+###   basic   -> només estat i ports (cap MIB de VLANs)
+###  Cal haver cridat fnc_snmp_prepara. Deixa SW_TIPUS i el guarda a la BD.
+######################################################################
+fnc_switch_detecta_tipus() {
+	local oid
+	oid="$(s_get_oid "$OID_SYS_OBJECTID")"
+	if [[ "$oid" == .1.3.6.1.4.1.9.* && "$oid" != .1.3.6.1.4.1.9.6.* ]] && s_te_taula "$OID_VTP_VLAN_NAME"; then
+		SW_TIPUS=cisco
+	elif s_te_taula "$OID_QB_NAME" || s_te_taula "$OID_QB_PVID"; then
+		SW_TIPUS=qbridge
+	else
+		SW_TIPUS=basic
+	fi
+	sqlite3 "$DIR_BD/$BD" "UPDATE switchs SET tipus='$SW_TIPUS' WHERE ip='$SW_IP';" 2>/dev/null
+}
+
+######################################################################
 ###  Estat
 ###  Línia 1: ACTIVAT | DESACTIVAT | ERROR_SNMP | SENSE_CREDENCIALS
-###  Línia 2 (si està actiu): nom|model|temps encès|ubicació
+###  Línia 2 (si està actiu): nom|model|temps encès|ubicació|tipus
 ###  Línia 2 (si no): el motiu
 ######################################################################
 fnc_switch_estat() {
@@ -19,8 +39,9 @@ fnc_switch_estat() {
 		sysnom="$(s_get "$OID_SYS_NAME")"
 		model="$(s_get "$OID_SYS_DESCR" | head -n1 | cut -c1-90)"
 		ubicacio="$(s_get "$OID_SYS_LOCATION")"
+		fnc_switch_detecta_tipus
 		echo "$ACTIVAT"
-		echo "${sysnom//|//}|${model//|//}|$(fnc_temps "$uptime")|${ubicacio//|//}"
+		echo "${sysnom//|//}|${model//|//}|$(fnc_temps "$uptime")|${ubicacio//|//}|$SW_TIPUS"
 	elif ping -c 1 -W 1 "$SW_IP" &>/dev/null; then
 		echo "ERROR_SNMP"
 		echo "Respon al ping però no a SNMP: revisa l'usuari, les contrasenyes i que SNMPv3 estigui configurat al switch"
@@ -35,10 +56,18 @@ fnc_switch_estat() {
 ######################################################################
 fnc_switch_ports() {
 	fnc_snmp_prepara "$1"
+	fnc_switch_detecta_tipus
+	case "$SW_TIPUS" in
+	cisco) fnc_cisco_ports ;;
+	*) fnc_qb_ports ;; # amb "basic" els ports surten sense VLAN
+	esac
+}
+
+fnc_cisco_ports() {
 	local -A tipus oper vlan trunk nativa
 	local i v
 	while read -r i v; do tipus[$i]=$v; done < <(s_walk "$OID_IF_TYPE")
-	[[ ${#tipus[@]} -gt 0 ]] || error "el switch $1 no respon per SNMP"
+	[[ ${#tipus[@]} -gt 0 ]] || error "el switch no respon per SNMP"
 	while read -r i v; do oper[$i]=$v; done < <(s_walk "$OID_IF_OPER")
 	while read -r i v; do vlan[$i]=$v; done < <(s_walk "$OID_VM_VLAN")
 	while read -r i v; do trunk[$i]=$v; done < <(s_walk "$OID_TRUNK_DYN_STATUS")
@@ -59,6 +88,14 @@ fnc_switch_ports() {
 ######################################################################
 fnc_switch_vlans() {
 	fnc_snmp_prepara "$1"
+	fnc_switch_detecta_tipus
+	case "$SW_TIPUS" in
+	cisco) fnc_cisco_vlans ;;
+	qbridge) fnc_qb_vlans ;;
+	esac
+}
+
+fnc_cisco_vlans() {
 	s_walk "$OID_VTP_VLAN_NAME" | while read -r vid nom; do
 		[[ "$vid" =~ ^[0-9]+$ ]] || continue
 		((vid >= 1002 && vid <= 1005)) && continue
@@ -71,13 +108,34 @@ fnc_switch_vlans() {
 ###  configura els ports segons switch_ports
 ######################################################################
 fnc_switch_enviar() {
-	local nom=$1 errors=0 vid vnom
+	local nom=$1 errors=0
 	fnc_snmp_prepara "$nom"
 	s_get_num "$OID_SYS_UPTIME" | grep -q '^[0-9]' || error "el switch $nom no respon per SNMP"
+	fnc_switch_detecta_tipus
+
+	case "$SW_TIPUS" in
+	cisco) fnc_cisco_enviar "$nom"; errors=$? ;;
+	qbridge) fnc_qb_enviar "$nom"; errors=$? ;;
+	*) error "el switch $nom no permet configurar VLANs per SNMP (ni Cisco IOS ni Q-BRIDGE-MIB)" ;;
+	esac
+
+	if ((errors == 0)); then
+		if [[ "$SW_TIPUS" == "cisco" ]]; then
+			echo "Configuració enviada al switch $nom (encara no està desada al switch: fes 'switch salvar $nom')"
+		else
+			echo "Configuració enviada al switch $nom (desa-la des del propi switch perquè no es perda en reiniciar)"
+		fi
+	else
+		echo "Configuració enviada amb $errors errors"
+	fi
+}
+
+fnc_cisco_enviar() {
+	local nom=$1 errors=0 vid vnom
 
 	### 1. VLANs
 	local -A al_switch
-	while IFS='|' read -r vid vnom; do al_switch[$vid]="$vnom"; done < <(fnc_switch_vlans "$nom")
+	while IFS='|' read -r vid vnom; do al_switch[$vid]="$vnom"; done < <(fnc_cisco_vlans)
 
 	local crear=() reanomenar=()
 	while IFS='|' read -r vid vnom; do
@@ -160,11 +218,7 @@ fnc_switch_enviar() {
 		fi
 	done < <(sqlite3 "$DIR_BD/$BD" "SELECT ifindex, port_nom, vlan_untag, vlans_tag FROM switch_ports WHERE switch_id=$id ORDER BY ifindex;")
 
-	if ((errors == 0)); then
-		echo "Configuració enviada al switch $nom (encara no està desada al switch: fes 'switch salvar $nom')"
-	else
-		echo "Configuració enviada amb $errors errors"
-	fi
+	return $errors
 }
 
 ######################################################################
@@ -173,6 +227,10 @@ fnc_switch_enviar() {
 fnc_switch_salvar() {
 	local nom=$1 fila r estat="" i
 	fnc_snmp_prepara "$nom"
+	s_get_num "$OID_SYS_UPTIME" | grep -q '^[0-9]' || error "el switch $nom no respon per SNMP"
+	fnc_switch_detecta_tipus
+	[[ "$SW_TIPUS" == "cisco" ]] ||
+		error "desar la configuració per SNMP només es pot fer als Cisco IOS; en aquest switch desa-la des de la seua pròpia gestió (web o consola)"
 	fila=$((RANDOM % 900 + 100))
 	r="$(s_set "$OID_CC_SRC_TYPE.$fila" i 4 "$OID_CC_DST_TYPE.$fila" i 3 "$OID_CC_ROWSTATUS.$fila" i 4)" ||
 		error "el switch $nom no accepta l'ordre de desar: $r"
@@ -208,6 +266,7 @@ fnc_switch_copia() {
 		echo "# Còpia del switch $nom ($SW_IP) feta per JSBach el $(date '+%Y-%m-%d %H:%M:%S')"
 		echo "# Nom: $(s_get "$OID_SYS_NAME")"
 		echo "# Model: $(s_get "$OID_SYS_DESCR" | head -n1)"
+		echo "# Gestió: $(fnc_switch_detecta_tipus; echo "$SW_TIPUS")"
 		echo
 		echo "[vlans]"
 		echo "# vid|nom"

@@ -49,7 +49,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 | `wan` | Conexión a Internet por DHCP o con IP fija. Al iniciarla, JSBach toma el control de la red en lugar de NetworkManager. |
 | `lan` | Red interna sobre el bridge `br0`: VLAN (red y puerta de enlace) y puertos físicos con VLAN sin etiqueta y etiquetadas. |
 | `enrutar` | Reenvío de paquetes IPv4 y NAT (`MASQUERADE`) para que la LAN salga a Internet por la WAN. |
-| `switch` | Switchs Cisco por SNMPv3: estado, VLAN y puertos. Envía al switch las VLAN del router, guarda su configuración (startup-config) y hace copias en JSBach. |
+| `switch` | Switchs por SNMPv3 (Cisco IOS y estándar Q-BRIDGE): estado, VLAN y puertos. Envía al switch las VLAN del router, guarda su configuración (solo Cisco) y hace copias en JSBach. |
 | `copies` | Copias de seguridad de la base de datos y la configuración WAN. |
 | `model` | Plantilla. `scripts/scr_nova_funcio <nombre>` la copia para crear un módulo nuevo. |
 
@@ -91,7 +91,15 @@ registre 20
 
 ## Switchs
 
-Pensado para switchs **Cisco Catalyst (IOS)** con un usuario SNMPv3 con permiso de escritura, por ejemplo:
+JSBach detecta solo cómo se gestiona cada switch:
+
+| Tipo | Switchs | Qué se puede hacer |
+|------|---------|--------------------|
+| Cisco IOS | Catalyst con IOS (`CISCO-VTP-MIB`) | Estado, VLAN, puertos, enviar, guardar en el switch y copias |
+| Estándar | Cualquier switch con `Q-BRIDGE-MIB` (HP/Aruba, D-Link, Netgear, TP-Link JetStream, Cisco Business…) | Estado, VLAN, puertos, enviar y copias. Guardar en el switch no tiene estándar: se hace desde su propia gestión |
+| Solo estado | Switchs sin ninguna de esas MIB | Estado y puertos |
+
+Todos necesitan un usuario SNMPv3 con permiso de escritura. En un Cisco IOS, por ejemplo:
 
 ```
 snmp-server view JSBACH iso included
@@ -99,8 +107,8 @@ snmp-server group JSBACH v3 priv read JSBACH write JSBACH
 snmp-server user jsbach JSBACH v3 auth sha <contraseña> priv aes 128 <contraseña>
 ```
 
-- **Enviar configuración** crea las VLAN del router que falten (VTP en modo servidor o transparente) y configura los puertos elegidos: acceso a una VLAN, o troncal 802.1Q con VLAN nativa y etiquetadas.
-- **Guardar en el switch** copia la running-config a la startup-config.
+- **Enviar configuración** crea las VLAN del router que falten (en Cisco, con VTP en modo servidor o transparente) y configura los puertos elegidos: acceso a una VLAN, o troncal 802.1Q con VLAN sin etiqueta y etiquetadas. Los puertos gestionados salen de las VLAN que no les tocan.
+- **Guardar en el switch** (solo Cisco IOS) copia la running-config a la startup-config.
 - **Copia en JSBach** guarda las VLAN y los puertos del switch en un fichero de texto (las 10 últimas).
 
 ## Dónde se guarda cada cosa
