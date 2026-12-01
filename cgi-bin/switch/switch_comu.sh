@@ -19,12 +19,11 @@ badge_switch() {
 	esac
 }
 
-# nom_tipus <cisco|qbridge|basic> -> com es gestiona el switch
+# nom_tipus <tplink|no_compatible> -> si JSBach pot gestionar el switch
 nom_tipus() {
 	case "$1" in
-	cisco) echo "Cisco IOS (VTP)" ;;
-	qbridge) echo "Estándar (Q-BRIDGE-MIB)" ;;
-	basic) echo "Solo estado (sin gestión de VLAN por SNMP)" ;;
+	tplink) echo "TP-Link (MIB de VLAN de TP-Link)" ;;
+	no_compatible) echo "No compatible: no es un TP-Link con la MIB de VLAN de TP-Link" ;;
 	*) echo "Sin detectar" ;;
 	esac
 }
@@ -41,10 +40,10 @@ motiu_switch() {
 	esac
 }
 
-# model_curt <sysDescr> -> "C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11"
+# model_curt <sysDescr> -> primera línia, sense espais sobrants
 model_curt() {
-	local m="${1#Cisco IOS Software, }"
-	echo "${m%%, RELEASE*}"
+	local m="${1%%$'\n'*}"
+	echo "${m:0:80}"
 }
 
 # Llegeix els camps del formulari de credencials i comprova el format.
@@ -60,6 +59,8 @@ llegeix_form_switch() {
 	SW_AUTH_PASS="$(param auth_pass)"
 	SW_PRIV="$(param priv_proto)"
 	SW_PRIV_PASS="$(param priv_pass)"
+	SW_SSH_USUARI="$(param ssh_usuari)"
+	SW_SSH_PASS="$(param ssh_pass)"
 	ERRORS=""
 
 	es_nom "$SW_NOM" || ERRORS+="<li>El nombre solo admite letras, números, guiones y guion bajo (máx. 32), sin espacios.</li>"
@@ -83,6 +84,29 @@ llegeix_form_switch() {
 	else
 		SW_PRIV="AES"; SW_PRIV_PASS="-"
 	fi
+
+	# SSH (per desar la configuració al switch): opcional
+	if [[ -z "$SW_SSH_USUARI" ]]; then
+		SW_SSH_USUARI="-"; SW_SSH_PASS="-"
+	else
+		es_usuari_snmp "$SW_SSH_USUARI" || ERRORS+="<li>El usuario SSH solo admite letras, números, punto, guion y guion bajo.</li>"
+		if [[ -z "$SW_SSH_PASS" && "$nou" == "0" ]]; then
+			SW_SSH_PASS="-"
+		elif ! es_pass_ssh "$SW_SSH_PASS"; then
+			ERRORS+="<li>La contraseña SSH admite hasta 64 caracteres: letras, números y <code>. _ @ # % + = : , ! -</code></li>"
+		fi
+	fi
+}
+
+# camps_ssh <usuari> <nou:1|0> -> camps per a l'accés SSH (opcional)
+camps_ssh() {
+	local ajuda="<small>Para el botón «Guardar en el switch». Déjalo vacío si no lo vas a usar.</small>"
+	local ajuda_pass=""
+	[[ "$2" == "0" && -n "$1" ]] && ajuda_pass="<small>Déjala vacía para no cambiarla</small>"
+	cat <<EOF
+      <div class="camp"><label for="f-ssh-usuari">Usuario SSH del switch</label><input type="text" id="f-ssh-usuari" name="ssh_usuari" value="$(esc "$1")" pattern="^[A-Za-z0-9._\-]{1,32}$" placeholder="admin" autocomplete="off">$ajuda</div>
+      <div class="camp"><label for="f-ssh-pass">Contraseña SSH</label><input type="password" id="f-ssh-pass" name="ssh_pass" maxlength="64" autocomplete="new-password">$ajuda_pass</div>
+EOF
 }
 
 # camps_credencials <usuari> <nivell> <auth_proto> <priv_proto> <nou:1|0>

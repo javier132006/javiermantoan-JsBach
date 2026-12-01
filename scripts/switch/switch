@@ -5,7 +5,7 @@ source "$SCRIPT_DIR/../utils/variables.conf"
 source "$SCRIPT_DIR/../utils/utils"
 
 ######################################################################
-###  Switchs Cisco gestionats per SNMPv3
+###  Switchs TP-Link (Omada) gestionats per SNMPv3 (i SSH per desar)
 ######################################################################
 
 source "$DIR_BD/lan_bd"
@@ -15,7 +15,6 @@ fnc_switch_inici_bd
 
 source "$DIR_SWITCH/switch_config"
 source "$DIR_SWITCH/switch_snmp"
-source "$DIR_SWITCH/switch_qbridge"
 source "$DIR_SWITCH/switch_accions"
 
 ######################################################################

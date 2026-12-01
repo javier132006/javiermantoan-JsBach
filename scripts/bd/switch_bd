@@ -19,7 +19,9 @@ fnc_switch_inici_bd() {
 		snmp_nivell TEXT NOT NULL DEFAULT 'authPriv',
 		auth_proto TEXT NOT NULL DEFAULT 'SHA',
 		priv_proto TEXT NOT NULL DEFAULT 'AES',
-		tipus TEXT NOT NULL DEFAULT '');
+		tipus TEXT NOT NULL DEFAULT '',
+		ssh_usuari TEXT NOT NULL DEFAULT '',
+		ssh_port INTEGER NOT NULL DEFAULT 22);
 
 	-- Configuració desitjada de cada port del switch (la que s'hi envia)
 	CREATE TABLE IF NOT EXISTS switch_ports (
@@ -32,8 +34,12 @@ fnc_switch_inici_bd() {
 		FOREIGN KEY(switch_id) REFERENCES switchs(id) ON DELETE CASCADE);
 	"
 
-	# Bases de dades d'abans del suport Q-BRIDGE: afegim la columna del tipus
-	if [[ -z "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM pragma_table_info('switchs') WHERE name='tipus';")" ]]; then
-		sqlite3 "$DIR_BD/$BD" "ALTER TABLE switchs ADD COLUMN tipus TEXT NOT NULL DEFAULT '';"
-	fi
+	# Bases de dades de versions anteriors: afegim les columnes que falten
+	local col def
+	for col in "tipus|TEXT NOT NULL DEFAULT ''" "ssh_usuari|TEXT NOT NULL DEFAULT ''" "ssh_port|INTEGER NOT NULL DEFAULT 22"; do
+		def="${col#*|}"; col="${col%%|*}"
+		if [[ -z "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM pragma_table_info('switchs') WHERE name='$col';")" ]]; then
+			sqlite3 "$DIR_BD/$BD" "ALTER TABLE switchs ADD COLUMN $col $def;"
+		fi
+	done
 }

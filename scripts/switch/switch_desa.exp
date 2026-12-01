@@ -1,0 +1,78 @@
+#!/usr/bin/expect -f
+######################################################################
+###  Desa la configuració d'un switch TP-Link (running -> startup) per SSH
+###  Les dades arriben per variables d'entorn, no per arguments, perquè
+###  la contrasenya no surti a la llista de processos:
+###    SW_IP SW_SSH_PORT SW_SSH_USER SW_SSH_PASS SW_KNOWN_HOSTS
+###  Codi de sortida 0 si s'ha desat; si no, una línia "ERROR: ..."
+######################################################################
+
+set timeout 20
+log_user 0
+
+set ip    $env(SW_IP)
+set port  $env(SW_SSH_PORT)
+set usr   $env(SW_SSH_USER)
+set pass  $env(SW_SSH_PASS)
+set hosts $env(SW_KNOWN_HOSTS)
+set prompt {[>#] ?$}
+
+proc surt {codi missatge} {
+	puts "ERROR: $missatge"
+	exit $codi
+}
+
+# Els switchs amb firmware antic encara fan servir algorismes SSH vells
+spawn ssh -p $port \
+	-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$hosts \
+	-o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password \
+	-o NumberOfPasswordPrompts=1 -o ConnectTimeout=8 \
+	-o KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1 \
+	-o HostKeyAlgorithms=+ssh-rsa -o Ciphers=+aes128-cbc,aes256-cbc \
+	$usr@$ip
+
+expect {
+	-nocase "password:" { send -- "$pass\r" }
+	-nocase "host key verification failed" { surt 2 "la clau SSH del switch ha canviat; si l'has substituït, esborra'l de $hosts" }
+	-nocase "connection refused" { surt 2 "el switch no accepta connexions SSH (activa SSH al switch)" }
+	-nocase "no matching" { surt 2 "el switch fa servir algorismes SSH que no s'han pogut negociar" }
+	timeout { surt 2 "el switch no respon per SSH" }
+	eof { surt 2 "no s'ha pogut connectar per SSH" }
+}
+
+expect {
+	-nocase "password:" { surt 3 "usuari o contrasenya SSH incorrectes" }
+	-nocase "denied" { surt 3 "usuari o contrasenya SSH incorrectes" }
+	-re "#\\s*$" { }
+	-re ">\\s*$" {
+		# Mode privilegiat
+		send "enable\r"
+		expect {
+			-nocase "password:" { send -- "$pass\r"; exp_continue }
+			-re "#\\s*$" { }
+			-re ">\\s*$" { surt 3 "l'usuari SSH no té permís per entrar en mode privilegiat (enable)" }
+			timeout { surt 3 "el switch no ha respost a 'enable'" }
+		}
+	}
+	timeout { surt 2 "el switch no ha mostrat la consola després d'entrar" }
+	eof { surt 3 "el switch ha tancat la connexió (usuari o contrasenya incorrectes?)" }
+}
+
+send "copy running-config startup-config\r"
+set resultat ""
+expect {
+	-nocase -re {\(y/n\)|\[y/n\]|confirm} { send "y\r"; exp_continue }
+	-re "#\\s*$" { set resultat $expect_out(buffer) }
+	timeout { surt 4 "el switch no ha confirmat que haja desat la configuració" }
+	eof { surt 4 "el switch ha tancat la connexió mentre desava" }
+}
+
+send "exit\r"
+expect { -re $prompt { send "exit\r"; exp_continue } eof { } timeout { } }
+
+if {[regexp -nocase {error|fail|invalid|unrecognized} $resultat]} {
+	regsub -all {[\r\n]+} $resultat " " resultat
+	surt 4 "el switch ha respost: [string trim $resultat]"
+}
+puts "OK"
+exit 0

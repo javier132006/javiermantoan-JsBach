@@ -19,7 +19,7 @@ if [[ $SRV_OK -eq 1 && "$comand" == "guardar" ]]; then
 		RESULTAT="$(avis error "No se ha añadido el switch" "<ul>$ERRORS</ul>")"
 		OBRIR_FORM=1
 	else
-		SORTIDA="$(ordre "switch configurar guardar $SW_NOM $SW_IP $SW_USUARI $SW_NIVELL $SW_AUTH $SW_AUTH_PASS $SW_PRIV $SW_PRIV_PASS")"
+		SORTIDA="$(ordre "switch configurar guardar $SW_NOM $SW_IP $SW_USUARI $SW_NIVELL $SW_AUTH $SW_AUTH_PASS $SW_PRIV $SW_PRIV_PASS $SW_SSH_USUARI $SW_SSH_PASS")"
 		motiu="$(error_script "$SORTIDA")"
 		if [[ -n "$motiu" ]]; then
 			RESULTAT="$(avis error "No se ha añadido el switch" "$(esc "$motiu")")"
@@ -63,7 +63,7 @@ cat <<EOF
 <header class="capcalera">
   <div>
     <h1>Switchs</h1>
-    <p>Switchs gestionados por SNMPv3: Cisco IOS y cualquier switch con la MIB estándar Q-BRIDGE. Pulsa la IP de un switch para configurar sus puertos, enviarle las VLAN del router y guardar su configuración.</p>
+    <p>Switchs TP-Link (Omada / JetStream) gestionados por SNMPv3. Pulsa la IP de un switch para configurar sus puertos, enviarle las VLAN del router y guardar su configuración.</p>
   </div>
   <div class="accions">
     <a class="btn primari" href="#nou">Añadir switch</a>
@@ -107,13 +107,14 @@ cat <<EOF
 
 <section class="bloc" id="nou">
   <h2>Añadir switch</h2>
-  <p class="ajuda">El switch tiene que tener configurado un usuario SNMPv3 con permiso de escritura. Las contraseñas se guardan en el router en un fichero que solo puede leer root; no se muestran en la web ni aparecen en el registro.</p>
+  <p class="ajuda">El switch tiene que estar en modo independiente (Standalone, no adoptado por un controlador Omada) y tener un usuario SNMPv3 con permiso de escritura. Para guardar su configuración desde aquí, además, SSH activado. Las contraseñas se guardan en el router en un fichero que solo puede leer root; no se muestran en la web ni aparecen en el registro.</p>
   <form method="post" action="$URL_SWITCHS#nou">
     <input type="hidden" name="comand" value="guardar">
     <div class="camps">
       <div class="camp"><label for="f-nom">Nombre</label><input type="text" id="f-nom" name="nom" value="$( [[ -n "$OBRIR_FORM" ]] && esc "$SW_NOM")" required pattern="^[A-Za-z0-9_\-]{1,32}$" placeholder="sw-aula1"><small>Sin espacios</small></div>
       <div class="camp"><label for="f-ip">IP de gestión</label><input type="text" id="f-ip" name="ip" value="$( [[ -n "$OBRIR_FORM" ]] && esc "$SW_IP")" required pattern="^(\d{1,3}\.){3}\d{1,3}$" placeholder="10.0.1.2" inputmode="decimal"><small>Normalmente en la VLAN 1 (Admin)</small></div>
 $(camps_credencials "$( [[ -n "$OBRIR_FORM" ]] && echo "$SW_USUARI")" "${SW_NIVELL:-authPriv}" "${SW_AUTH:-SHA}" "${SW_PRIV:-AES}" 1)
+$(camps_ssh "$( [[ -n "$OBRIR_FORM" && "$SW_SSH_USUARI" != "-" ]] && echo "$SW_SSH_USUARI")" 1)
     </div>
     <button type="submit" class="btn primari">Añadir switch</button>
   </form>

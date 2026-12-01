@@ -49,7 +49,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 | `wan` | Conexión a Internet por DHCP o con IP fija. Al iniciarla, JSBach toma el control de la red en lugar de NetworkManager. |
 | `lan` | Red interna sobre el bridge `br0`: VLAN (red y puerta de enlace) y puertos físicos con VLAN sin etiqueta y etiquetadas. |
 | `enrutar` | Reenvío de paquetes IPv4 y NAT (`MASQUERADE`) para que la LAN salga a Internet por la WAN. |
-| `switch` | Switchs por SNMPv3 (Cisco IOS y estándar Q-BRIDGE): estado, VLAN y puertos. Envía al switch las VLAN del router, guarda su configuración (solo Cisco) y hace copias en JSBach. |
+| `switch` | Switchs TP-Link (Omada) por SNMPv3: estado, VLAN y puertos. Envía al switch las VLAN del router, guarda su configuración (por SSH) y hace copias en JSBach. |
 | `copies` | Copias de seguridad de la base de datos y la configuración WAN. |
 | `model` | Plantilla. `scripts/scr_nova_funcio <nombre>` la copia para crear un módulo nuevo. |
 
@@ -73,7 +73,7 @@ lan configurar bridge guardar enp1s0f1 10 0
 enrutar iniciar
 switch llistar
 switch estat sw-aula1
-switch configurar port sw-aula1 10101 Gi0/1 10 0
+switch configurar port sw-aula1 49155 1/0/3 10 0
 switch enviar sw-aula1
 switch salvar sw-aula1
 copies llistar
@@ -91,25 +91,19 @@ registre 20
 
 ## Switchs
 
-JSBach detecta solo cómo se gestiona cada switch:
+Pensado para el switch **TP-Link SG2210MP (Omada)** y otros TP-Link Omada/JetStream con la MIB de VLAN de TP-Link (`TPLINK-DOT1Q-VLAN-MIB`). JSBach comprueba al consultarlo que el switch es compatible.
 
-| Tipo | Switchs | Qué se puede hacer |
-|------|---------|--------------------|
-| Cisco IOS | Catalyst con IOS (`CISCO-VTP-MIB`) | Estado, VLAN, puertos, enviar, guardar en el switch y copias |
-| Estándar | Cualquier switch con `Q-BRIDGE-MIB` (HP/Aruba, D-Link, Netgear, TP-Link JetStream, Cisco Business…) | Estado, VLAN, puertos, enviar y copias. Guardar en el switch no tiene estándar: se hace desde su propia gestión |
-| Solo estado | Switchs sin ninguna de esas MIB | Estado y puertos |
+En el switch hay que:
 
-Todos necesitan un usuario SNMPv3 con permiso de escritura. En un Cisco IOS, por ejemplo:
+1. Dejarlo en **modo independiente (Standalone)**. Si lo adopta un controlador Omada, el controlador puede deshacer los cambios.
+2. Activar **SNMP** y crear un usuario **SNMPv3** con permiso de lectura y escritura (Maintenance → SNMP).
+3. Para el botón **Guardar en el switch**: activar **SSH** y usar un usuario administrador. JSBach entra por SSH y ejecuta `copy running-config startup-config`, porque TP-Link no permite guardar por SNMP.
 
-```
-snmp-server view JSBACH iso included
-snmp-server group JSBACH v3 priv read JSBACH write JSBACH
-snmp-server user jsbach JSBACH v3 auth sha <contraseña> priv aes 128 <contraseña>
-```
+- **Enviar configuración** crea las VLAN del router que falten (nombre de 16 caracteres como máximo) y configura los puertos elegidos: acceso a una VLAN, o troncal con VLAN sin etiqueta y etiquetadas. Los puertos gestionados salen de las VLAN que no les tocan; el resto no se tocan.
+- **Guardar en el switch** guarda la configuración en marcha como configuración de arranque (por SSH).
+- **Copia en JSBach** guarda las VLAN (con sus puertos) y los puertos del switch en un fichero de texto (las 10 últimas).
 
-- **Enviar configuración** crea las VLAN del router que falten (en Cisco, con VTP en modo servidor o transparente) y configura los puertos elegidos: acceso a una VLAN, o troncal 802.1Q con VLAN sin etiqueta y etiquetadas. Los puertos gestionados salen de las VLAN que no les tocan.
-- **Guardar en el switch** (solo Cisco IOS) copia la running-config a la startup-config.
-- **Copia en JSBach** guarda las VLAN y los puertos del switch en un fichero de texto (las 10 últimas).
+La columna del PVID cambia según el firmware de TP-Link; JSBach la detecta sola.
 
 ## Dónde se guarda cada cosa
 
@@ -118,7 +112,7 @@ snmp-server user jsbach JSBACH v3 auth sha <contraseña> priv aes 128 <contrase�
 | Programa | `/usr/local/JSBach` |
 | Base de datos y configuración WAN | `scripts/bd/jsbach.db`, `scripts/wan/wan.conf` (no se suben al repositorio) |
 | Copias de seguridad | `/var/lib/jsbach/copies` |
-| Contraseñas SNMPv3 de los switchs (solo root) | `/var/lib/jsbach/snmp` |
+| Contraseñas SNMPv3 y SSH de los switchs (solo root) | `/var/lib/jsbach/snmp` |
 | Copias de la configuración de los switchs | `/var/lib/jsbach/switchs` |
 | Módulos que se inician al arrancar | `/var/lib/jsbach/moduls_actius` |
 | Registro de órdenes | `/var/log/jsbach/ordres.log` |

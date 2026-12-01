@@ -21,10 +21,10 @@ fnc_es_canvi() {
 }
 
 # Amaga les contrasenyes abans d'apuntar una ordre al registre
-# (switch configurar guardar|modificar nom ip usuari nivell auth_proto AUTH_PASS priv_proto PRIV_PASS)
+# (switch configurar guardar|modificar nom ip usuari nivell auth_proto AUTH_PASS priv_proto PRIV_PASS ssh_usuari SSH_PASS)
 fnc_amaga_secrets() {
 	if [[ "$1" =~ ^switch\ +configurar\ +(guardar|modificar)( |$) ]]; then
-		echo "$1" | awk '{ if (NF >= 9) $9 = "***"; if (NF >= 11) $11 = "***"; print }'
+		echo "$1" | awk '{ if (NF >= 9) $9 = "***"; if (NF >= 11) $11 = "***"; if (NF >= 13) $13 = "***"; print }'
 	else
 		echo "$1"
 	fi

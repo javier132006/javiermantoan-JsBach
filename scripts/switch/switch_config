@@ -40,6 +40,18 @@ fnc_switch_valida() {
 	return 0
 }
 
+# fnc_switch_valida_ssh <ssh_usuari> <ssh_pass> <nou:1|0>
+# Usuari "-": sense SSH (no es podrà desar la configuració des de JSBach)
+fnc_switch_valida_ssh() {
+	[[ "$1" == "-" ]] && return 0
+	es_usuari_snmp "$1" || error "l'usuari SSH '$1' no és vàlid"
+	[[ "$3" == "1" && "$2" == "-" ]] && error "cal la contrasenya SSH de l'usuari $1"
+	if [[ "$3" == "1" || "$2" != "-" ]]; then
+		es_pass_ssh "$2" || error "la contrasenya SSH ha de tenir 1-64 caràcters (lletres, números i . _ @ # % + = : , ! -)"
+	fi
+	return 0
+}
+
 # Avís (no error) si la IP no és de cap xarxa de la LAN
 fnc_switch_avis_xarxa() {
 	local xarxa
@@ -50,16 +62,17 @@ fnc_switch_avis_xarxa() {
 }
 
 # Desa les contrasenyes en un fitxer que només pot llegir root
-fnc_switch_desa_credencials() { # <nom> <auth_pass> <priv_pass>
-	local fitxer="$DIR_SNMP/$1.conf" AUTH_PASS="" PRIV_PASS=""
+fnc_switch_desa_credencials() { # <nom> <auth_pass> <priv_pass> <ssh_usuari> <ssh_pass>
+	local fitxer="$DIR_SNMP/$1.conf" AUTH_PASS="" PRIV_PASS="" SSH_PASS=""
 	[[ -f "$fitxer" ]] && source "$fitxer"
 	[[ "$2" != "-" ]] && AUTH_PASS="$2"
 	[[ "$3" != "-" ]] && PRIV_PASS="$3"
+	if [[ "$4" == "-" ]]; then SSH_PASS=""; elif [[ "$5" != "-" ]]; then SSH_PASS="$5"; fi
 	mkdir -p "$DIR_SNMP"
 	chmod 700 "$DIR_SNMP"
 	(
 		umask 077
-		printf 'AUTH_PASS=%s\nPRIV_PASS=%s\n' "$AUTH_PASS" "$PRIV_PASS" > "$fitxer"
+		printf 'AUTH_PASS=%s\nPRIV_PASS=%s\nSSH_PASS=%s\n' "$AUTH_PASS" "$PRIV_PASS" "$SSH_PASS" > "$fitxer"
 	)
 }
 
@@ -68,29 +81,37 @@ fnc_switch_desa_credencials() { # <nom> <auth_pass> <priv_pass>
 ######################################################################
 
 fnc_switch_config_guardar() {
-	[ $# -lt 8 ] && error "son vuit arguments: nom ip usuari nivell auth_proto auth_pass priv_proto priv_pass"
+	[ $# -lt 8 ] && error "son deu arguments: nom ip usuari nivell auth_proto auth_pass priv_proto priv_pass [ssh_usuari ssh_pass] (- = sense SSH)"
+	local ssh_usuari=${9:--} ssh_pass=${10:--}
 	fnc_switch_valida "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" 1
+	fnc_switch_valida_ssh "$ssh_usuari" "$ssh_pass" 1
 	fnc_switch_existeix "$1" && error "ja hi ha un switch amb el nom $1"
 
 	sqlite3 "$DIR_BD/$BD" "
-	INSERT INTO switchs (nom, ip, snmp_usuari, snmp_nivell, auth_proto, priv_proto)
-	VALUES ('$1', '$2', '$3', '$4', '$5', '$7');
+	INSERT INTO switchs (nom, ip, snmp_usuari, snmp_nivell, auth_proto, priv_proto, ssh_usuari)
+	VALUES ('$1', '$2', '$3', '$4', '$5', '$7', '$([[ "$ssh_usuari" != "-" ]] && echo "$ssh_usuari")');
 	" || error "no s'ha pogut guardar el switch $1"
-	fnc_switch_desa_credencials "$1" "$6" "$8"
+	fnc_switch_desa_credencials "$1" "$6" "$8" "$ssh_usuari" "$ssh_pass"
 	fnc_switch_avis_xarxa "$2"
 	echo "Switch $1 guardat"
 }
 
 fnc_switch_config_modificar() {
-	[ $# -lt 8 ] && error "son vuit arguments: nom ip usuari nivell auth_proto auth_pass priv_proto priv_pass (- = no la canvies)"
+	[ $# -lt 8 ] && error "son deu arguments: nom ip usuari nivell auth_proto auth_pass priv_proto priv_pass [ssh_usuari ssh_pass] (contrasenya - = no la canvies; usuari SSH - = sense SSH)"
+	local ssh_usuari=${9:--} ssh_pass=${10:--}
 	fnc_switch_existeix "$1" || error "el switch $1 no existeix"
 	fnc_switch_valida "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" 0
+	# Si abans no tenia SSH, la contrasenya SSH és obligatòria
+	local tenia_ssh
+	tenia_ssh="$(sqlite3 "$DIR_BD/$BD" "SELECT ssh_usuari FROM switchs WHERE nom='$1';")"
+	fnc_switch_valida_ssh "$ssh_usuari" "$ssh_pass" "$([[ -z "$tenia_ssh" ]] && echo 1 || echo 0)"
 
 	sqlite3 "$DIR_BD/$BD" "
-	UPDATE switchs SET ip='$2', snmp_usuari='$3', snmp_nivell='$4', auth_proto='$5', priv_proto='$7'
+	UPDATE switchs SET ip='$2', snmp_usuari='$3', snmp_nivell='$4', auth_proto='$5', priv_proto='$7',
+		ssh_usuari='$([[ "$ssh_usuari" != "-" ]] && echo "$ssh_usuari")'
 	WHERE nom='$1';
 	" || error "no s'ha pogut modificar el switch $1"
-	fnc_switch_desa_credencials "$1" "$6" "$8"
+	fnc_switch_desa_credencials "$1" "$6" "$8" "$ssh_usuari" "$ssh_pass"
 	fnc_switch_avis_xarxa "$2"
 	echo "Switch $1 modificat"
 }
@@ -129,6 +150,10 @@ fnc_switch_config_port() {
 	done
 	if [[ "$untag" != "0" && " $(expandeix_tags "$tags") " == *" $untag "* ]]; then
 		error "la VLAN $untag no pot ser alhora sense etiqueta i etiquetada"
+	fi
+	# Als TP-Link cada port ha de tenir una VLAN sense etiqueta (el seu PVID)
+	if [[ "$untag" == "0" && "$tags" != "0" ]]; then
+		error "el port $port necessita una VLAN sense etiqueta (als TP-Link tot port en té una)"
 	fi
 
 	local id

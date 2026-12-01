@@ -64,6 +64,8 @@ expandeix_tags() {
 # SNMPv3: usuari i contrasenya (mínim 8 caràcters, sense espais ni caràcters que la consola interpretaria)
 es_usuari_snmp() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]]; }
 es_pass_snmp() { [[ "$1" =~ ^[A-Za-z0-9._@#%+=:,!-]{8,64}$ ]]; }
+# Contrasenya SSH dels switchs (mateixos caràcters, sense mínim)
+es_pass_ssh() { [[ "$1" =~ ^[A-Za-z0-9._@#%+=:,!-]{1,64}$ ]]; }
 
 es_vlan_fixa() { [[ " $VLANS_FIXES " == *" $((10#$1)) "* ]]; }
 
