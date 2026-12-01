@@ -3,7 +3,7 @@
 source /usr/local/JSBach/scripts/utils/variables.conf
 
 
-MSG="[ wan  enrutar  lan  copies  registre  arrencada ]" #nou_comand
+MSG="[ wan  enrutar  lan  switch  copies  registre  arrencada ]" #nou_comand
 MSG_ERROR="Error: opcio desconeguda falta $MSG"
 
 ######################################################################
@@ -15,7 +15,19 @@ fnc_es_canvi() {
 	[[ "$1" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar)( |$) ]] && return 0
 	[[ "$1" =~ ^(wan|lan|enrutar)\ +configurar\ .*(guardar|modificar|esborrar) ]] && return 0
 	[[ "$1" =~ ^copies\ +(crear|restaurar)( |$) ]] && return 0
+	[[ "$1" =~ ^switch\ +configurar\ +(guardar|modificar|esborrar|port)( |$) ]] && return 0
+	[[ "$1" =~ ^switch\ +(enviar|salvar|copia)( |$) ]] && return 0
 	return 1
+}
+
+# Amaga les contrasenyes abans d'apuntar una ordre al registre
+# (switch configurar guardar|modificar nom ip usuari nivell auth_proto AUTH_PASS priv_proto PRIV_PASS)
+fnc_amaga_secrets() {
+	if [[ "$1" =~ ^switch\ +configurar\ +(guardar|modificar)( |$) ]]; then
+		echo "$1" | awk '{ if (NF >= 9) $9 = "***"; if (NF >= 11) $11 = "***"; print }'
+	else
+		echo "$1"
+	fi
 }
 
 # fnc_registre <usuari> <ordre> <sortida>
@@ -58,11 +70,12 @@ fi
 
 if [[ -n $ordre ]]; then
 	Comando=$(echo $ordre | awk '{print $1}')
-	Arguments=$(echo $ordre | awk '{for (i=2; i<=NF; ++i)  printf $i " " }')
+	Arguments=$(echo $ordre | awk '{for (i=2; i<=NF; ++i)  printf "%s ", $i }')
 	ordre_neta="$(echo $ordre)"
 
 	# Còpia de seguretat automàtica abans de canviar la configuració
-	if [[ "$ordre_neta" =~ ^(wan|lan)\ +configurar\ .*(guardar|modificar|esborrar) ]]; then
+	if [[ "$ordre_neta" =~ ^(wan|lan)\ +configurar\ .*(guardar|modificar|esborrar) ]] ||
+		[[ "$ordre_neta" =~ ^switch\ +configurar\ +(guardar|modificar|esborrar|port)( |$) ]]; then
 		"$DIR_COPIES/copies" crear >/dev/null 2>&1
 	fi
 
@@ -85,6 +98,9 @@ if [[ -n $ordre ]]; then
 		;;
 	"copies")
 		"$DIR_COPIES/copies" $Arguments
+		;;
+	"switch")
+		"$DIR_SWITCH/switch" $Arguments
 		;;
 	"registre")
 		# registre [n]: últimes n ordres registrades (per defecte 100)
@@ -110,7 +126,7 @@ if [[ -n $ordre ]]; then
 	[[ -n "$Sortida" ]] && echo "$Sortida"
 
 	if fnc_es_canvi "$ordre_neta"; then
-		fnc_registre "$Usuari" "$ordre_neta" "$Sortida"
+		fnc_registre "$Usuari" "$(fnc_amaga_secrets "$ordre_neta")" "$Sortida"
 		if [[ "$ordre_neta" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar) ]]; then
 			fnc_actualitza_actius "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$Sortida"
 		fi

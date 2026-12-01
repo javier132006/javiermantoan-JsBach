@@ -8,6 +8,10 @@
 
 DIR_CGI="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# A partir de bash 5.2, un "&" al text de substitució de ${var//patró/text}
+# vol dir "el que ha coincidit": esc() convertiria "<" en "<lt;" i no escaparia res
+shopt -u patsub_replacement 2>/dev/null
+
 if [[ -f /usr/local/JSBach/scripts/utils/variables.conf ]]; then
 	source /usr/local/JSBach/scripts/utils/variables.conf
 else
@@ -239,6 +243,7 @@ EOF
 	nav_item wan wan/wan.cgi "WAN"
 	nav_item lan lan/lan.cgi "LAN"
 	nav_item enrutar enrutar/enrutar.cgi "Enrutar"
+	nav_item switch switch/switchs.cgi "Switchs"
 	echo '    <span class="nav-sep" aria-hidden="true"></span>'
 	nav_item copies sistema/copies.cgi "Copias"
 	nav_item registre sistema/registre.cgi "Registro"

@@ -1,0 +1,232 @@
+#!/bin/bash
+
+######################################################################
+###  Estat
+###  Línia 1: ACTIVAT | DESACTIVAT | ERROR_SNMP | SENSE_CREDENCIALS
+###  Línia 2 (si està actiu): nom|model|temps encès|ubicació
+###  Línia 2 (si no): el motiu
+######################################################################
+fnc_switch_estat() {
+	local nom=$1
+	command -v snmpget >/dev/null || { echo "SENSE_SNMP"; echo "Falta el paquet snmp al router"; return; }
+	[[ -f "$DIR_SNMP/$nom.conf" ]] || { echo "SENSE_CREDENCIALS"; echo "Falten les credencials SNMP; torna a guardar-les"; return; }
+	fnc_snmp_prepara "$nom"
+
+	local uptime
+	uptime="$(s_get_num "$OID_SYS_UPTIME")"
+	if [[ "$uptime" =~ ^[0-9]+$ ]]; then
+		local sysnom model ubicacio
+		sysnom="$(s_get "$OID_SYS_NAME")"
+		model="$(s_get "$OID_SYS_DESCR" | head -n1 | cut -c1-90)"
+		ubicacio="$(s_get "$OID_SYS_LOCATION")"
+		echo "$ACTIVAT"
+		echo "${sysnom//|//}|${model//|//}|$(fnc_temps "$uptime")|${ubicacio//|//}"
+	elif ping -c 1 -W 1 "$SW_IP" &>/dev/null; then
+		echo "ERROR_SNMP"
+		echo "Respon al ping però no a SNMP: revisa l'usuari, les contrasenyes i que SNMPv3 estigui configurat al switch"
+	else
+		echo "$DESACTIVAT"
+		echo "No respon ($SW_IP)"
+	fi
+}
+
+######################################################################
+###  Ports: ifindex|nom|enllaç|mode|vlan_accés|vlan_nativa
+######################################################################
+fnc_switch_ports() {
+	fnc_snmp_prepara "$1"
+	local -A tipus oper vlan trunk nativa
+	local i v
+	while read -r i v; do tipus[$i]=$v; done < <(s_walk "$OID_IF_TYPE")
+	[[ ${#tipus[@]} -gt 0 ]] || error "el switch $1 no respon per SNMP"
+	while read -r i v; do oper[$i]=$v; done < <(s_walk "$OID_IF_OPER")
+	while read -r i v; do vlan[$i]=$v; done < <(s_walk "$OID_VM_VLAN")
+	while read -r i v; do trunk[$i]=$v; done < <(s_walk "$OID_TRUNK_DYN_STATUS")
+	while read -r i v; do nativa[$i]=$v; done < <(s_walk "$OID_TRUNK_NATIVE")
+
+	# Només els ports Ethernet físics (ifType 6), en l'ordre del switch
+	s_walk "$OID_IF_NAME" | while read -r i v; do
+		[[ "${tipus[$i]}" == "6" || "${tipus[$i]}" == "ethernetCsmacd"* ]] || continue
+		local enllac=down mode=access
+		[[ "${oper[$i]}" == "1" || "${oper[$i]}" == up* ]] && enllac=up
+		[[ "${trunk[$i]}" == "1" || "${trunk[$i]}" == trunking* ]] && mode=trunk
+		echo "$i|$v|$enllac|$mode|${vlan[$i]:-0}|${nativa[$i]:-0}"
+	done
+}
+
+######################################################################
+###  VLANs del switch: vid|nom (sense les reservades 1002-1005)
+######################################################################
+fnc_switch_vlans() {
+	fnc_snmp_prepara "$1"
+	s_walk "$OID_VTP_VLAN_NAME" | while read -r vid nom; do
+		[[ "$vid" =~ ^[0-9]+$ ]] || continue
+		((vid >= 1002 && vid <= 1005)) && continue
+		echo "$vid|$nom"
+	done
+}
+
+######################################################################
+###  Enviar: crea/reanomena al switch les VLAN del router i
+###  configura els ports segons switch_ports
+######################################################################
+fnc_switch_enviar() {
+	local nom=$1 errors=0 vid vnom
+	fnc_snmp_prepara "$nom"
+	s_get_num "$OID_SYS_UPTIME" | grep -q '^[0-9]' || error "el switch $nom no respon per SNMP"
+
+	### 1. VLANs
+	local -A al_switch
+	while IFS='|' read -r vid vnom; do al_switch[$vid]="$vnom"; done < <(fnc_switch_vlans "$nom")
+
+	local crear=() reanomenar=()
+	while IFS='|' read -r vid vnom; do
+		[[ -z "$vid" ]] && continue
+		if ((vid >= 1002 && vid <= 1005)); then
+			echo "Avís: la VLAN $vid està reservada als switchs Cisco; no s'envia"
+			continue
+		fi
+		if [[ -z "${al_switch[$vid]+x}" ]]; then
+			crear+=("$vid|$vnom")
+		elif [[ "$vid" != "1" && "${al_switch[$vid]}" != "$vnom" ]]; then
+			# La VLAN 1 dels Cisco no es pot reanomenar
+			reanomenar+=("$vid|$vnom")
+		fi
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT vid, nom FROM vlan ORDER BY vid;")
+
+	if ((${#crear[@]} + ${#reanomenar[@]} > 0)); then
+		local r
+		# Agafem el búfer d'edició de VTP
+		r="$(s_set "$OID_VTP_EDIT_OP" i 2 "$OID_VTP_EDIT_OWNER" s jsbach)" ||
+			error "el switch no deixa editar les VLAN (búfer VTP ocupat o mode VTP client): $r"
+		for e in "${crear[@]}"; do
+			vid="${e%%|*}"; vnom="${e#*|}"
+			r="$(s_set "$OID_VTP_EDIT_ROWSTATUS.$vid" i 4 "$OID_VTP_EDIT_TYPE.$vid" i 1 \
+				"$OID_VTP_EDIT_NAME.$vid" s "$vnom" "$OID_VTP_EDIT_SAID.$vid" x "$(printf '%08X' $((100000 + vid)))")" &&
+				echo "VLAN $vid ($vnom): es crea" ||
+				{ echo "Error: no s'ha pogut crear la VLAN $vid: $r"; ((errors++)); }
+		done
+		for e in "${reanomenar[@]}"; do
+			vid="${e%%|*}"; vnom="${e#*|}"
+			r="$(s_set "$OID_VTP_EDIT_NAME.$vid" s "$vnom")" &&
+				echo "VLAN $vid: es reanomena a $vnom" ||
+				{ echo "Error: no s'ha pogut reanomenar la VLAN $vid: $r"; ((errors++)); }
+		done
+		# Aplicar i esperar el resultat
+		s_set "$OID_VTP_EDIT_OP" i 3 >/dev/null
+		local estat="" i
+		for ((i = 0; i < 20; i++)); do
+			estat="$(s_get "$OID_VTP_APPLY_STATUS")"
+			[[ "$estat" == "1" || "$estat" == inProgress* ]] || break
+			sleep 0.5
+		done
+		s_set "$OID_VTP_EDIT_OP" i 4 >/dev/null # alliberar el búfer
+		if [[ "$estat" != "2" && "$estat" != succeeded* ]]; then
+			echo "Error: el switch no ha aplicat els canvis de VLAN (estat $estat)"
+			((errors++))
+		fi
+	else
+		echo "VLANs: el switch ja té totes les del router"
+	fi
+
+	### 2. Ports
+	local id ifx port untag tags llista
+	id="$(sqlite3 "$DIR_BD/$BD" "SELECT id FROM switchs WHERE nom='$nom';")"
+	while IFS='|' read -r ifx port untag tags; do
+		[[ -z "$ifx" ]] && continue
+		if [[ "$tags" == "0" ]]; then
+			# Port d'accés: sense troncal i amb la seua VLAN
+			s_set "$OID_TRUNK_DYN_STATE.$ifx" i 2 >/dev/null
+			if r="$(s_set "$OID_VM_VLAN.$ifx" i "$untag")"; then
+				echo "Port $port: accés a la VLAN $untag"
+			else
+				echo "Error: port $port: $r"; ((errors++))
+			fi
+		else
+			# Troncal 802.1Q: VLAN nativa (sense etiqueta) i VLANs permeses
+			[[ "$untag" == "0" ]] && untag=1
+			llista="$untag $(expandeix_tags "$tags")"
+			s_set "$OID_TRUNK_ENCAP.$ifx" i 4 >/dev/null # dot1Q (els models que només fan 802.1Q ho rebutgen sense problema)
+			if r="$(s_set "$OID_TRUNK_NATIVE.$ifx" i "$untag" \
+				"$OID_TRUNK_VLANS_1K.$ifx" x "$(fnc_mapa_vlans 0 "$llista")" \
+				"$OID_TRUNK_VLANS_2K.$ifx" x "$(fnc_mapa_vlans 1024 "$llista")" \
+				"$OID_TRUNK_VLANS_3K.$ifx" x "$(fnc_mapa_vlans 2048 "$llista")" \
+				"$OID_TRUNK_VLANS_4K.$ifx" x "$(fnc_mapa_vlans 3072 "$llista")")" &&
+				r="$(s_set "$OID_TRUNK_DYN_STATE.$ifx" i 1)"; then
+				echo "Port $port: troncal, nativa $untag, etiquetades $tags"
+			else
+				echo "Error: port $port: $r"; ((errors++))
+			fi
+		fi
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT ifindex, port_nom, vlan_untag, vlans_tag FROM switch_ports WHERE switch_id=$id ORDER BY ifindex;")
+
+	if ((errors == 0)); then
+		echo "Configuració enviada al switch $nom (encara no està desada al switch: fes 'switch salvar $nom')"
+	else
+		echo "Configuració enviada amb $errors errors"
+	fi
+}
+
+######################################################################
+###  Salvar: running-config -> startup-config al switch
+######################################################################
+fnc_switch_salvar() {
+	local nom=$1 fila r estat="" i
+	fnc_snmp_prepara "$nom"
+	fila=$((RANDOM % 900 + 100))
+	r="$(s_set "$OID_CC_SRC_TYPE.$fila" i 4 "$OID_CC_DST_TYPE.$fila" i 3 "$OID_CC_ROWSTATUS.$fila" i 4)" ||
+		error "el switch $nom no accepta l'ordre de desar: $r"
+	for ((i = 0; i < 60; i++)); do
+		estat="$(s_get "$OID_CC_STATE.$fila")"
+		[[ "$estat" == "3" || "$estat" == successful* || "$estat" == "4" || "$estat" == failed* ]] && break
+		sleep 0.5
+	done
+	local causa
+	causa="$(s_get "$OID_CC_FAIL_CAUSE.$fila")"
+	s_set "$OID_CC_ROWSTATUS.$fila" i 6 >/dev/null # esborrar la fila
+	case "$estat" in
+	3 | successful*) echo "Configuració desada al switch $nom (startup-config)" ;;
+	4 | failed*) error "el switch $nom no ha pogut desar la configuració (causa $causa)" ;;
+	*) error "el switch $nom no ha acabat de desar la configuració a temps" ;;
+	esac
+}
+
+######################################################################
+###  Còpia a JSBach: VLANs i ports del switch en un fitxer de text
+######################################################################
+fnc_switch_copia() {
+	local nom=$1 dir fitxer vlans ports
+	fnc_snmp_prepara "$nom"
+	s_get_num "$OID_SYS_UPTIME" | grep -q '^[0-9]' || error "el switch $nom no respon per SNMP"
+	vlans="$(fnc_switch_vlans "$nom")"
+	ports="$(fnc_switch_ports "$nom")"
+
+	dir="$DIR_COPIES_SWITCH/$nom"
+	mkdir -p "$dir"
+	fitxer="$dir/$(date '+%Y%m%d-%H%M%S').txt"
+	{
+		echo "# Còpia del switch $nom ($SW_IP) feta per JSBach el $(date '+%Y-%m-%d %H:%M:%S')"
+		echo "# Nom: $(s_get "$OID_SYS_NAME")"
+		echo "# Model: $(s_get "$OID_SYS_DESCR" | head -n1)"
+		echo
+		echo "[vlans]"
+		echo "# vid|nom"
+		echo "$vlans"
+		echo
+		echo "[ports]"
+		echo "# ifindex|port|enllaç|mode|vlan_accés|vlan_nativa"
+		echo "$ports"
+	} > "$fitxer"
+	chmod 644 "$fitxer"
+	ls -1t "$dir"/*.txt 2>/dev/null | tail -n +$((MAX_COPIES + 1)) | xargs -r rm -f
+	echo "Còpia del switch $nom guardada: $(basename "$fitxer")"
+}
+
+# Còpies guardades: fitxer|mida|data
+fnc_switch_copies() {
+	local f
+	[[ -d "$DIR_COPIES_SWITCH/$1" ]] || return 0
+	for f in $(ls -1t "$DIR_COPIES_SWITCH/$1"/*.txt 2>/dev/null); do
+		echo "$(basename "$f")|$(stat -c %s "$f")|$(date -r "$f" '+%Y-%m-%d %H:%M:%S')"
+	done
+}

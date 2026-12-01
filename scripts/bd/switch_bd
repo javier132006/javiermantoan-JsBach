@@ -1,0 +1,33 @@
+#!/bin/bash
+
+######################################################################
+###  Taules dels switchs
+###  Les contrasenyes SNMPv3 NO es guarden aquí (la base de dades la pot
+###  llegir la web): van a $DIR_SNMP/<nom>.conf, només llegible per root.
+######################################################################
+
+fnc_switch_inici_bd() {
+
+	sqlite3 "$DIR_BD/$BD" "
+	PRAGMA foreign_keys=ON;
+
+	CREATE TABLE IF NOT EXISTS switchs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		nom TEXT NOT NULL UNIQUE,
+		ip TEXT NOT NULL UNIQUE,
+		snmp_usuari TEXT NOT NULL,
+		snmp_nivell TEXT NOT NULL DEFAULT 'authPriv',
+		auth_proto TEXT NOT NULL DEFAULT 'SHA',
+		priv_proto TEXT NOT NULL DEFAULT 'AES');
+
+	-- Configuració desitjada de cada port del switch (la que s'hi envia)
+	CREATE TABLE IF NOT EXISTS switch_ports (
+		switch_id INTEGER NOT NULL,
+		ifindex INTEGER NOT NULL,
+		port_nom TEXT NOT NULL,
+		vlan_untag INTEGER NOT NULL DEFAULT 0,
+		vlans_tag TEXT NOT NULL DEFAULT '0',
+		PRIMARY KEY (switch_id, ifindex),
+		FOREIGN KEY(switch_id) REFERENCES switchs(id) ON DELETE CASCADE);
+	"
+}

@@ -15,7 +15,7 @@ sudo ./install/install_jsb
 El instalador necesita Internet y hace todo:
 
 1. Copia el proyecto a `/usr/local/JSBach`.
-2. Instala las dependencias con `apt`: `socat`, `sqlite3`, `apache2`, `apache2-utils`, `netcat-openbsd`, `dhcpcd-base` e `iptables`.
+2. Instala las dependencias con `apt`: `socat`, `sqlite3`, `apache2`, `apache2-utils`, `netcat-openbsd`, `dhcpcd-base`, `iptables`, `expect` y `snmp`.
 3. Crea la base de datos y la configuración **a partir del PC donde se ejecuta**:
    - la WAN es la interfaz que tiene salida a Internet (DHCP);
    - las demás tarjetas Ethernet se añaden al bridge como puertos de la VLAN 1;
@@ -49,6 +49,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 | `wan` | Conexión a Internet por DHCP o con IP fija. Al iniciarla, JSBach toma el control de la red en lugar de NetworkManager. |
 | `lan` | Red interna sobre el bridge `br0`: VLAN (red y puerta de enlace) y puertos físicos con VLAN sin etiqueta y etiquetadas. |
 | `enrutar` | Reenvío de paquetes IPv4 y NAT (`MASQUERADE`) para que la LAN salga a Internet por la WAN. |
+| `switch` | Switchs Cisco por SNMPv3: estado, VLAN y puertos. Envía al switch las VLAN del router, guarda su configuración (startup-config) y hace copias en JSBach. |
 | `copies` | Copias de seguridad de la base de datos y la configuración WAN. |
 | `model` | Plantilla. `scripts/scr_nova_funcio <nombre>` la copia para crear un módulo nuevo. |
 
@@ -56,6 +57,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 
 - **Panel:** esquema Internet, WAN, router y LAN con el estado de cada tramo.
 - **WAN, LAN y Enrutar:** iniciar, detener y configurar cada módulo.
+- **Switchs:** lista de switchs con su estado; en cada uno, qué VLAN lleva cada puerto, enviar la configuración, guardarla en el switch y copias.
 - **Copias:** crear, descargar y restaurar copias de seguridad.
 - **Registro:** quién ejecutó cada orden, cuándo y con qué resultado.
 
@@ -69,6 +71,11 @@ wan configurar guardar dhcp enp6s0
 lan configurar vlan guardar 10 Invitados 10.0.10.0/24 10.0.10.1/24
 lan configurar bridge guardar enp1s0f1 10 0
 enrutar iniciar
+switch llistar
+switch estat sw-aula1
+switch configurar port sw-aula1 10101 Gi0/1 10 0
+switch enviar sw-aula1
+switch salvar sw-aula1
 copies llistar
 registre 20
 ```
@@ -82,6 +89,20 @@ registre 20
 - **Copias automáticas:** antes de cada cambio de configuración se guarda una copia (se conservan las 10 últimas).
 - **Reinicios:** al encender el equipo se vuelven a iniciar los módulos que estaban activos, en orden: WAN, LAN y Enrutar.
 
+## Switchs
+
+Pensado para switchs **Cisco Catalyst (IOS)** con un usuario SNMPv3 con permiso de escritura, por ejemplo:
+
+```
+snmp-server view JSBACH iso included
+snmp-server group JSBACH v3 priv read JSBACH write JSBACH
+snmp-server user jsbach JSBACH v3 auth sha <contraseña> priv aes 128 <contraseña>
+```
+
+- **Enviar configuración** crea las VLAN del router que falten (VTP en modo servidor o transparente) y configura los puertos elegidos: acceso a una VLAN, o troncal 802.1Q con VLAN nativa y etiquetadas.
+- **Guardar en el switch** copia la running-config a la startup-config.
+- **Copia en JSBach** guarda las VLAN y los puertos del switch en un fichero de texto (las 10 últimas).
+
 ## Dónde se guarda cada cosa
 
 | Qué | Dónde |
@@ -89,6 +110,8 @@ registre 20
 | Programa | `/usr/local/JSBach` |
 | Base de datos y configuración WAN | `scripts/bd/jsbach.db`, `scripts/wan/wan.conf` (no se suben al repositorio) |
 | Copias de seguridad | `/var/lib/jsbach/copies` |
+| Contraseñas SNMPv3 de los switchs (solo root) | `/var/lib/jsbach/snmp` |
+| Copias de la configuración de los switchs | `/var/lib/jsbach/switchs` |
 | Módulos que se inician al arrancar | `/var/lib/jsbach/moduls_actius` |
 | Registro de órdenes | `/var/log/jsbach/ordres.log` |
 | Usuarios de la web | `/etc/apache2/jsbach.htpasswd` |

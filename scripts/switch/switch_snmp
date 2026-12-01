@@ -1,0 +1,122 @@
+#!/bin/bash
+
+######################################################################
+###  Accés SNMPv3 als switchs Cisco
+###  Les credencials es passen a net-snmp amb un snmp.conf temporal
+###  (SNMPCONFPATH), així les contrasenyes no surten a la llista de processos.
+######################################################################
+
+# OIDs estàndard
+OID_SYS_DESCR=".1.3.6.1.2.1.1.1.0"
+OID_SYS_UPTIME=".1.3.6.1.2.1.1.3.0"
+OID_SYS_NAME=".1.3.6.1.2.1.1.5.0"
+OID_SYS_LOCATION=".1.3.6.1.2.1.1.6.0"
+OID_IF_TYPE=".1.3.6.1.2.1.2.2.1.3"
+OID_IF_OPER=".1.3.6.1.2.1.2.2.1.8"
+OID_IF_NAME=".1.3.6.1.2.1.31.1.1.1.1"
+
+# CISCO-VTP-MIB: VLANs (taula i búfer d'edició del domini 1)
+OID_VTP_VLAN_NAME=".1.3.6.1.4.1.9.9.46.1.3.1.1.4.1"
+OID_VTP_EDIT_OP=".1.3.6.1.4.1.9.9.46.1.4.1.1.1.1"
+OID_VTP_APPLY_STATUS=".1.3.6.1.4.1.9.9.46.1.4.1.1.2.1"
+OID_VTP_EDIT_OWNER=".1.3.6.1.4.1.9.9.46.1.4.1.1.3.1"
+OID_VTP_EDIT_TYPE=".1.3.6.1.4.1.9.9.46.1.4.2.1.3.1"
+OID_VTP_EDIT_NAME=".1.3.6.1.4.1.9.9.46.1.4.2.1.4.1"
+OID_VTP_EDIT_SAID=".1.3.6.1.4.1.9.9.46.1.4.2.1.6.1"
+OID_VTP_EDIT_ROWSTATUS=".1.3.6.1.4.1.9.9.46.1.4.2.1.11.1"
+
+# CISCO-VTP-MIB: troncals (vlanTrunkPortTable)
+OID_TRUNK_ENCAP=".1.3.6.1.4.1.9.9.46.1.6.1.1.3"
+OID_TRUNK_VLANS_1K=".1.3.6.1.4.1.9.9.46.1.6.1.1.4"
+OID_TRUNK_NATIVE=".1.3.6.1.4.1.9.9.46.1.6.1.1.5"
+OID_TRUNK_DYN_STATE=".1.3.6.1.4.1.9.9.46.1.6.1.1.13"
+OID_TRUNK_DYN_STATUS=".1.3.6.1.4.1.9.9.46.1.6.1.1.14"
+OID_TRUNK_VLANS_2K=".1.3.6.1.4.1.9.9.46.1.6.1.1.17"
+OID_TRUNK_VLANS_3K=".1.3.6.1.4.1.9.9.46.1.6.1.1.18"
+OID_TRUNK_VLANS_4K=".1.3.6.1.4.1.9.9.46.1.6.1.1.19"
+
+# CISCO-VLAN-MEMBERSHIP-MIB: VLAN d'un port d'accés
+OID_VM_VLAN=".1.3.6.1.4.1.9.9.68.1.2.2.1.2"
+
+# CISCO-CONFIG-COPY-MIB: copiar running-config -> startup-config
+OID_CC_SRC_TYPE=".1.3.6.1.4.1.9.9.96.1.1.1.1.3"
+OID_CC_DST_TYPE=".1.3.6.1.4.1.9.9.96.1.1.1.1.4"
+OID_CC_STATE=".1.3.6.1.4.1.9.9.96.1.1.1.1.10"
+OID_CC_FAIL_CAUSE=".1.3.6.1.4.1.9.9.96.1.1.1.1.13"
+OID_CC_ROWSTATUS=".1.3.6.1.4.1.9.9.96.1.1.1.1.14"
+
+SNMP_OPC=(-t 2 -r 1)
+
+######################################################################
+###  Preparar l'accés a un switch
+######################################################################
+
+# fnc_snmp_prepara <nom> -> deixa SW_IP i SNMPCONFPATH preparats (o error)
+fnc_snmp_prepara() {
+	local nom=$1 usuari nivell auth_proto priv_proto
+	IFS='|' read -r SW_IP usuari nivell auth_proto priv_proto < <(sqlite3 "$DIR_BD/$BD" \
+		"SELECT ip, snmp_usuari, snmp_nivell, auth_proto, priv_proto FROM switchs WHERE nom='$nom';")
+	[[ -n "$SW_IP" ]] || error "el switch $nom no existeix"
+	command -v snmpget >/dev/null || error "falta el paquet snmp (instal·la'l amb: sudo install_jsb -a)"
+	[[ -f "$DIR_SNMP/$nom.conf" ]] || error "falten les credencials SNMP del switch $nom; torna a guardar-les"
+
+	local AUTH_PASS="" PRIV_PASS=""
+	source "$DIR_SNMP/$nom.conf"
+
+	SNMP_TMP="$(mktemp -d)"
+	chmod 700 "$SNMP_TMP"
+	{
+		echo "defVersion 3"
+		echo "defSecurityName $usuari"
+		echo "defSecurityLevel $nivell"
+		echo "defAuthType $auth_proto"
+		echo "defAuthPassphrase $AUTH_PASS"
+		if [[ "$nivell" == "authPriv" ]]; then
+			echo "defPrivType $priv_proto"
+			echo "defPrivPassphrase $PRIV_PASS"
+		fi
+	} > "$SNMP_TMP/snmp.conf"
+	export SNMPCONFPATH="$SNMP_TMP"
+	export MIBS=""
+	trap 'rm -rf "$SNMP_TMP"' EXIT
+}
+
+# Valor d'un OID (sense cometes)
+s_get() { snmpget "${SNMP_OPC[@]}" -Oqv "$SW_IP" "$@" 2>/dev/null | sed 's/^"//; s/"$//'; }
+# Valor numèric crut (p.ex. temps en centèsimes)
+s_get_num() { snmpget "${SNMP_OPC[@]}" -Oqvt "$SW_IP" "$1" 2>/dev/null; }
+# Recorregut: "sufix valor" per cada fila sota l'OID base
+s_walk() {
+	local base=$1
+	snmpwalk "${SNMP_OPC[@]}" -Oqn "$SW_IP" "$base" 2>/dev/null | while read -r oid valor; do
+		[[ "$oid" == "$base".* ]] || continue
+		valor="${valor#\"}"; valor="${valor%\"}"
+		echo "${oid#"$base".} $valor"
+	done
+}
+# Escriure: s_set oid tipus valor [oid tipus valor ...] (en una sola petició)
+s_set() { snmpset "${SNMP_OPC[@]}" -Oq "$SW_IP" "$@" 2>&1 >/dev/null; }
+
+######################################################################
+###  Utilitats
+######################################################################
+
+# Mapa de bits de VLANs per a vlanTrunkPortVlansEnabled: 128 bytes en hex
+# fnc_mapa_vlans <primera_vlan> "<llista de vids>"
+fnc_mapa_vlans() {
+	local inici=$1 bytes=() i v b
+	for ((i = 0; i < 128; i++)); do bytes[i]=0; done
+	for v in $2; do
+		((v >= inici && v < inici + 1024)) || continue
+		b=$((v - inici))
+		bytes[b / 8]=$((bytes[b / 8] | (128 >> (b % 8))))
+	done
+	for ((i = 0; i < 128; i++)); do printf '%02X' "${bytes[i]}"; done
+}
+
+# Temps encès llegible a partir de centèsimes de segon
+fnc_temps() {
+	local t=$1
+	[[ "$t" =~ ^[0-9]+$ ]] || { echo "-"; return; }
+	echo "$((t / 8640000)) d $((t / 360000 % 24)) h $((t / 6000 % 60)) min"
+}

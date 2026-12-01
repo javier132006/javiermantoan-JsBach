@@ -1,0 +1,147 @@
+#!/bin/bash
+
+######################################################################
+###  Validacions
+######################################################################
+
+fnc_switch_existeix() {
+	[[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM switchs WHERE nom='$1';")" ]]
+}
+
+# fnc_switch_valida <nom> <ip> <usuari> <nivell> <auth_proto> <auth_pass> <priv_proto> <priv_pass> <nou:1|0>
+fnc_switch_valida() {
+	local nom=$1 ip=$2 usuari=$3 nivell=$4 auth_proto=$5 auth_pass=$6 priv_proto=$7 priv_pass=$8 nou=$9
+
+	es_nom "$nom" || error "el nom '$nom' no és vàlid: lletres, números, - i _ (sense espais, màx. 32)"
+	es_ip "$ip" || error "la IP '$ip' no és vàlida"
+	[[ "$ip" != "0.0.0.0" && "$ip" != "255.255.255.255" ]] || error "la IP $ip no és vàlida per a un switch"
+	es_usuari_snmp "$usuari" || error "l'usuari SNMP '$usuari' no és vàlid"
+	[[ "$nivell" == "authPriv" || "$nivell" == "authNoPriv" ]] || error "el nivell de seguretat ha de ser authPriv o authNoPriv"
+	[[ "$auth_proto" == "SHA" || "$auth_proto" == "MD5" ]] || error "l'autenticació ha de ser SHA o MD5"
+
+	# En modificar, "-" vol dir: conserva la contrasenya que hi havia
+	if [[ "$nou" == "1" || "$auth_pass" != "-" ]]; then
+		es_pass_snmp "$auth_pass" || error "la contrasenya d'autenticació ha de tenir 8-64 caràcters (lletres, números i . _ @ # % + = : , ! -)"
+	fi
+	if [[ "$nivell" == "authPriv" ]]; then
+		[[ "$priv_proto" == "AES" || "$priv_proto" == "DES" ]] || error "el xifrat ha de ser AES o DES"
+		if [[ "$nou" == "1" || "$priv_pass" != "-" ]]; then
+			es_pass_snmp "$priv_pass" || error "la contrasenya de xifrat ha de tenir 8-64 caràcters (lletres, números i . _ @ # % + = : , ! -)"
+		fi
+	fi
+
+	# La IP no la pot fer servir un altre switch ni el mateix router
+	if [[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM switchs WHERE ip='$ip' AND nom<>'$nom';")" ]]; then
+		error "la IP $ip ja la té un altre switch"
+	fi
+	if [[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM lan WHERE ip_gateway LIKE '$ip/%';")" ]]; then
+		error "$ip és la IP del router en una VLAN, no pot ser la d'un switch"
+	fi
+	return 0
+}
+
+# Avís (no error) si la IP no és de cap xarxa de la LAN
+fnc_switch_avis_xarxa() {
+	local xarxa
+	while read -r xarxa; do
+		[[ -n "$xarxa" ]] && ip_dins_xarxa "$1" "$xarxa" && return 0
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT ip_xarxa FROM lan;")
+	echo "Avís: la IP $1 no és de cap VLAN de la LAN; el router hi ha d'arribar per un altre camí"
+}
+
+# Desa les contrasenyes en un fitxer que només pot llegir root
+fnc_switch_desa_credencials() { # <nom> <auth_pass> <priv_pass>
+	local fitxer="$DIR_SNMP/$1.conf" AUTH_PASS="" PRIV_PASS=""
+	[[ -f "$fitxer" ]] && source "$fitxer"
+	[[ "$2" != "-" ]] && AUTH_PASS="$2"
+	[[ "$3" != "-" ]] && PRIV_PASS="$3"
+	mkdir -p "$DIR_SNMP"
+	chmod 700 "$DIR_SNMP"
+	(
+		umask 077
+		printf 'AUTH_PASS=%s\nPRIV_PASS=%s\n' "$AUTH_PASS" "$PRIV_PASS" > "$fitxer"
+	)
+}
+
+######################################################################
+###  Configurar Guardar / Modificar / Esborrar
+######################################################################
+
+fnc_switch_config_guardar() {
+	[ $# -lt 8 ] && error "son vuit arguments: nom ip usuari nivell auth_proto auth_pass priv_proto priv_pass"
+	fnc_switch_valida "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" 1
+	fnc_switch_existeix "$1" && error "ja hi ha un switch amb el nom $1"
+
+	sqlite3 "$DIR_BD/$BD" "
+	INSERT INTO switchs (nom, ip, snmp_usuari, snmp_nivell, auth_proto, priv_proto)
+	VALUES ('$1', '$2', '$3', '$4', '$5', '$7');
+	" || error "no s'ha pogut guardar el switch $1"
+	fnc_switch_desa_credencials "$1" "$6" "$8"
+	fnc_switch_avis_xarxa "$2"
+	echo "Switch $1 guardat"
+}
+
+fnc_switch_config_modificar() {
+	[ $# -lt 8 ] && error "son vuit arguments: nom ip usuari nivell auth_proto auth_pass priv_proto priv_pass (- = no la canvies)"
+	fnc_switch_existeix "$1" || error "el switch $1 no existeix"
+	fnc_switch_valida "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" 0
+
+	sqlite3 "$DIR_BD/$BD" "
+	UPDATE switchs SET ip='$2', snmp_usuari='$3', snmp_nivell='$4', auth_proto='$5', priv_proto='$7'
+	WHERE nom='$1';
+	" || error "no s'ha pogut modificar el switch $1"
+	fnc_switch_desa_credencials "$1" "$6" "$8"
+	fnc_switch_avis_xarxa "$2"
+	echo "Switch $1 modificat"
+}
+
+fnc_switch_config_esborrar() {
+	[ $# -lt 1 ] && error "falta el nom del switch"
+	es_nom "$1" || error "nom de switch no vàlid: '$1'"
+	fnc_switch_existeix "$1" || error "el switch $1 no existeix"
+
+	sqlite3 "$DIR_BD/$BD" "
+	PRAGMA foreign_keys = ON;
+	DELETE FROM switchs WHERE nom='$1';
+	" || error "no s'ha pogut esborrar el switch $1"
+	rm -f "$DIR_SNMP/$1.conf"
+	echo "Switch $1 esborrat (les seues còpies es conserven a $DIR_COPIES_SWITCH/$1)"
+}
+
+######################################################################
+###  Configurar Port: quina VLAN ha de portar un port del switch
+###  untag=0 i tags=0 -> el port no es gestiona (no s'hi envia res)
+######################################################################
+
+fnc_switch_config_port() {
+	[ $# -lt 5 ] && error "son cinc arguments: nom ifindex nom_port vlan_untag vlans_tag"
+	local nom=$1 ifindex=$2 port=$3 untag=$4 tags=$5 v
+
+	fnc_switch_existeix "$nom" || error "el switch $nom no existeix"
+	[[ "$ifindex" =~ ^[0-9]{1,9}$ ]] || error "índex de port no vàlid: '$ifindex'"
+	[[ "$port" =~ ^[A-Za-z0-9/._-]{1,32}$ ]] || error "nom de port no vàlid: '$port'"
+	[[ "$untag" == "0" ]] || es_vid "$untag" || error "la VLAN sense etiqueta '$untag' no és vàlida"
+	es_tags "$tags" || error "les VLAN etiquetades '$tags' no són vàlides (0 = cap, o llista com 2,5,6-8)"
+	untag=$((10#$untag))
+
+	for v in $([[ "$untag" != "0" ]] && echo "$untag") $(expandeix_tags "$tags"); do
+		[[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT 1 FROM vlan WHERE vid=$v;")" ]] || error "la VLAN $v no existeix al router; crea-la primer"
+	done
+	if [[ "$untag" != "0" && " $(expandeix_tags "$tags") " == *" $untag "* ]]; then
+		error "la VLAN $untag no pot ser alhora sense etiqueta i etiquetada"
+	fi
+
+	local id
+	id="$(sqlite3 "$DIR_BD/$BD" "SELECT id FROM switchs WHERE nom='$nom';")"
+	if [[ "$untag" == "0" && "$tags" == "0" ]]; then
+		sqlite3 "$DIR_BD/$BD" "DELETE FROM switch_ports WHERE switch_id=$id AND ifindex=$ifindex;"
+		echo "Port $port del switch $nom: no es gestiona"
+	else
+		sqlite3 "$DIR_BD/$BD" "
+		INSERT INTO switch_ports (switch_id, ifindex, port_nom, vlan_untag, vlans_tag)
+		VALUES ($id, $ifindex, '$port', $untag, '$tags')
+		ON CONFLICT(switch_id, ifindex) DO UPDATE SET port_nom='$port', vlan_untag=$untag, vlans_tag='$tags';
+		" || error "no s'ha pogut guardar el port $port"
+		echo "Port $port del switch $nom guardat"
+	fi
+}

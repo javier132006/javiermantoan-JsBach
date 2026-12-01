@@ -1,0 +1,111 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../utils/variables.conf"
+source "$SCRIPT_DIR/../utils/utils"
+
+######################################################################
+###  Switchs Cisco gestionats per SNMPv3
+######################################################################
+
+source "$DIR_BD/lan_bd"
+fnc_lan_inici_bd
+source "$DIR_BD/switch_bd"
+fnc_switch_inici_bd
+
+source "$DIR_SWITCH/switch_config"
+source "$DIR_SWITCH/switch_snmp"
+source "$DIR_SWITCH/switch_accions"
+
+######################################################################
+###  Configurar
+######################################################################
+
+fnc_switch_configurar() {
+	MSG="Error: opcio desconeguda falta [ guardar | modificar | esborrar | port ]"
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	OPCIO_1=$1
+	shift
+
+	case "$OPCIO_1" in
+	guardar)
+		fnc_switch_config_guardar "$@"
+		;;
+	modificar)
+		fnc_switch_config_modificar "$@"
+		;;
+	esborrar)
+		fnc_switch_config_esborrar "$@"
+		;;
+	port)
+		fnc_switch_config_port "$@"
+		;;
+	*)
+		echo "$MSG"
+		;;
+	esac
+}
+
+######################################################################
+###  MAIN
+######################################################################
+
+MSG="Error: opcio desconeguda falta [ llistar | estat | ports | vlans | configurar | enviar | salvar | copia | copies ]"
+
+if [ $# -lt 1 ]; then
+	echo "$MSG"
+	exit 1
+fi
+
+OPCIO_1=$1
+shift
+
+# Les ordres que actuen sobre un switch concret
+case "$OPCIO_1" in
+estat | ports | vlans | enviar | salvar | copia | copies)
+	[[ -n "$1" ]] || error "falta el nom del switch"
+	es_nom "$1" || error "nom de switch no vàlid: '$1'"
+	fnc_switch_existeix "$1" || error "el switch $1 no existeix"
+	;;
+esac
+
+case "$OPCIO_1" in
+llistar)
+	# nom|ip|usuari|nivell|ports gestionats
+	sqlite3 "$DIR_BD/$BD" "
+	SELECT s.nom, s.ip, s.snmp_usuari, s.snmp_nivell, count(p.ifindex)
+	FROM switchs s LEFT JOIN switch_ports p ON p.switch_id = s.id
+	GROUP BY s.id ORDER BY s.nom;"
+	;;
+estat)
+	fnc_switch_estat "$1"
+	;;
+ports)
+	fnc_switch_ports "$1"
+	;;
+vlans)
+	fnc_switch_vlans "$1"
+	;;
+configurar)
+	fnc_switch_configurar "$@"
+	;;
+enviar)
+	fnc_switch_enviar "$1"
+	;;
+salvar)
+	fnc_switch_salvar "$1"
+	;;
+copia)
+	fnc_switch_copia "$1"
+	;;
+copies)
+	fnc_switch_copies "$1"
+	;;
+*)
+	echo "$MSG"
+	;;
+esac
