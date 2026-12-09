@@ -156,7 +156,25 @@ info_iface() {
 }
 
 ######################################################################
-###  Components HTML
+###  Recursos estàtics i icones
+######################################################################
+
+# recurs <fitxer> -> URL del fitxer estàtic (amb la versió perquè la memòria cau s'actualitzi)
+recurs() {
+	echo "$URL_BASE/static/recurs.cgi?f=$1&amp;v=$(stat -c %Y "$DIR_CGI/static/$1" 2>/dev/null)"
+}
+
+# icona <nom> [classes] -> SVG en línia de Tabler Icons (static/icones/<nom>.svg)
+icona() {
+	local f="$DIR_CGI/static/icones/$1.svg"
+	[[ -f "$f" ]] || return 0
+	local svg
+	svg="$(<"$f")"
+	printf '%s' "${svg/<svg /<svg class=\"icon ${2:-}\" aria-hidden=\"true\" }"
+}
+
+######################################################################
+###  Components HTML (Tabler)
 ######################################################################
 
 # badge <estat>
@@ -167,6 +185,11 @@ badge() {
 	SENSE_SERVEI) echo '<span class="badge na"><i class="led"></i>Sin servicio</span>' ;;
 	*) echo '<span class="badge na"><i class="led"></i>Sin estado</span>' ;;
 	esac
+}
+
+# badge_viu <modul> <estat> -> insígnia que s'actualitza sola (jsbach.js)
+badge_viu() {
+	echo "<span data-viu-modul=\"$1\">$(badge "$2")</span>"
 }
 
 # led_class <estat> -> on | off | na
@@ -180,9 +203,16 @@ led_class() {
 
 # avis <tipus ok|error|info> <titol> [detall]
 avis() {
-	echo "<div class=\"avis $1\" role=\"status\"><strong>$(esc "$2")</strong>"
-	[[ -n "$3" ]] && echo "<p>$3</p>"
-	echo "</div>"
+	local classe icon
+	case "$1" in
+	ok) classe="alert-success"; icon="circle-check" ;;
+	error) classe="alert-danger"; icon="alert-circle" ;;
+	*) classe="alert-info"; icon="info-circle" ;;
+	esac
+	echo "<div class=\"alert $classe avis $1\" role=\"status\"><div class=\"alert-icon\">$(icona "$icon" "alert-icon")</div><div>"
+	echo "<h4 class=\"alert-heading\">$(esc "$2")</h4>"
+	[[ -n "$3" ]] && echo "<div class=\"alert-description\">$3</div>"
+	echo "</div></div>"
 }
 
 # sortida_script <text> : mostra la sortida bruta d'un script, plegada
@@ -191,14 +221,35 @@ sortida_script() {
 	echo "<details class=\"sortida\"><summary>Salida del script</summary><pre>$(esc "$1")</pre></details>"
 }
 
+# grafica_trafic <interfície> <icona> <títol>
+grafica_trafic() {
+	[[ -z "$1" ]] && return
+	cat <<EOT
+  <div class="bloc">
+    <h2><span>$(icona "$2") $3 <span class="mono port-rol">$(esc "$1")</span></span>
+      <span class="grafica-xifres"><span class="baix">Bajada <b data-trafic-baix="$(esc "$1")">—</b></span><span class="puja">Subida <b data-trafic-puja="$(esc "$1")">—</b></span></span></h2>
+    <div class="grafica" data-grafica="$(esc "$1")" role="img" aria-label="$3 en los últimos minutos"></div>
+    <div class="equip-det" data-trafic-total="$(esc "$1")">&nbsp;</div>
+  </div>
+EOT
+}
+
 # boto_accio <url> <comand> <text> <classe> [confirmacio]
+#  classe: primari | iniciar | aturar | perill | (buida)
 boto_accio() {
-	local conf=""
+	local conf="" classe icon=""
 	[[ -n "$5" ]] && conf=" data-confirm=\"$(esc "$5")\""
+	case "$4" in
+	primari) classe="btn-primary" ;;
+	iniciar) classe="btn-success"; icon="player-play" ;;
+	aturar) classe="btn-outline-danger"; icon="player-stop" ;;
+	perill) classe="btn-outline-danger"; icon="trash" ;;
+	*) classe="" ;;
+	esac
 	cat <<EOF
 <form method="post" action="$1" class="inline"$conf>
   <input type="hidden" name="comand" value="$2">
-  <button type="submit" class="btn $4">$3</button>
+  <button type="submit" class="btn $classe">$([[ -n "$icon" ]] && icona "$icon")$3</button>
 </form>
 EOF
 }
@@ -207,10 +258,9 @@ EOF
 ###  Estructura de pàgina
 ######################################################################
 
-# pagina_inici <titol> <seccio activa: panel|wan|lan|enrutar>
+# pagina_inici <titol> <seccio activa: panel|wan|lan|enrutar|switch|copies|registre>
 pagina_inici() {
 	local titol="$1" actiu="$2"
-	local e_wan e_enr
 
 	echo "Content-Type: text/html; charset=utf-8"
 	echo ""
@@ -221,41 +271,62 @@ pagina_inici() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>$(esc "$titol") - $(esc "$HOSTNAME")</title>
-EOF
-	cat "$DIR_CGI/utils/styles.css"
-	cat <<EOF
+<script>
+// Tema abans de pintar res: el que es va triar o el del sistema
+(function () {
+  var t = null;
+  try { t = localStorage.getItem('jsbach-tema'); } catch (e) {}
+  if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-bs-theme', t);
+})();
+</script>
+<link rel="stylesheet" href="$(recurs vendor/tabler.min.css)">
+<link rel="stylesheet" href="$(recurs vendor/uPlot.min.css)">
+<link rel="stylesheet" href="$(recurs jsbach.css)">
 </head>
-<body class="app">
+<body data-url-base="$URL_BASE">
 <a class="saltar" href="#contingut">Ir al contenido</a>
-<aside class="rail">
-  <a class="marca" href="$URL_BASE/main/main.cgi">
-    <span class="marca-nom">$(esc "$HOSTNAME")</span>
-    <span class="marca-sub">$(esc "${SRV_PROMPT:-servicio detenido}")</span>
-  </a>
-  <nav aria-label="Secciones">
+<div class="page">
+<aside class="navbar navbar-vertical navbar-expand-lg rail" data-bs-theme="dark">
+  <div class="container-fluid">
+    <button class="navbar-toggler" type="button" data-jsb-menu aria-controls="menu-jsbach" aria-expanded="false" aria-label="Abrir el menú">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <a class="navbar-brand marca" href="$URL_BASE/main/main.cgi">
+      $(icona router "marca-icona")
+      <span><span class="marca-nom">$(esc "$HOSTNAME")</span><span class="marca-sub">$(esc "${SRV_PROMPT:-servicio detenido}")</span></span>
+    </a>
+    <div class="collapse navbar-collapse" id="menu-jsbach">
+      <ul class="navbar-nav pt-lg-3">
 EOF
-	nav_item() {
-		local cur=""
-		[[ "$actiu" == "$1" ]] && cur=' aria-current="page"'
-		echo "    <a href=\"$URL_BASE/$2\"$cur>$3</a>"
+	nav_item() { # <clau> <url> <icona> <text>
+		local cur="" act=""
+		[[ "$actiu" == "$1" ]] && { cur=' aria-current="page"'; act=" active"; }
+		echo "        <li class=\"nav-item$act\"><a class=\"nav-link\" href=\"$URL_BASE/$2\"$cur><span class=\"nav-link-icon\">$(icona "$3")</span><span class=\"nav-link-title\">$4</span></a></li>"
 	}
-	nav_item panel main/main.cgi "Panel"
-	nav_item wan wan/wan.cgi "WAN"
-	nav_item lan lan/lan.cgi "LAN"
-	nav_item enrutar enrutar/enrutar.cgi "Enrutar"
-	nav_item switch switch/switchs.cgi "Switchs"
-	echo '    <span class="nav-sep" aria-hidden="true"></span>'
-	nav_item copies sistema/copies.cgi "Copias"
-	nav_item registre sistema/registre.cgi "Registro"
+	nav_item panel main/main.cgi layout-dashboard "Panel"
+	nav_item wan wan/wan.cgi world "WAN"
+	nav_item lan lan/lan.cgi network "LAN"
+	nav_item enrutar enrutar/enrutar.cgi route "Enrutar"
+	nav_item switch switch/switchs.cgi server-2 "Switchs"
+	echo '        <li class="nav-item nav-sep"><span>Sistema</span></li>'
+	nav_item copies sistema/copies.cgi archive "Copias"
+	nav_item registre sistema/registre.cgi list-details "Registro"
 	cat <<EOF
-  </nav>
-  <div class="rail-peu">
-    <span class="led $([[ $SRV_OK -eq 1 ]] && echo on || echo off)"></span>
-    $([[ $SRV_OK -eq 1 ]] && echo "jsbach_srv en marcha" || echo "jsbach_srv no responde")
+      </ul>
+      <div class="rail-peu">
+        <div class="rail-servei"><span class="led $([[ $SRV_OK -eq 1 ]] && echo on || echo off)"></span>$([[ $SRV_OK -eq 1 ]] && echo "jsbach_srv en marcha" || echo "jsbach_srv no responde")</div>
+        $([[ -n "$REMOTE_USER" ]] && echo "<div class=\"rail-usuari\">$(icona user)Sesión: $(esc "$REMOTE_USER")</div>")
+        <button type="button" class="btn btn-sm tema-boto" data-jsb-tema>
+          <span class="tema-fosc">$(icona moon)Tema oscuro</span><span class="tema-clar">$(icona sun)Tema claro</span>
+        </button>
+      </div>
+    </div>
   </div>
-  $([[ -n "$REMOTE_USER" ]] && echo "<div class=\"rail-peu rail-usuari\">Sesión: $(esc "$REMOTE_USER")</div>")
 </aside>
-<main id="contingut" class="contingut">
+<div class="page-wrapper">
+<div class="page-body">
+<main class="container-xl contingut" id="contingut">
 EOF
 	if [[ $ORIGEN_REBUTJAT -eq 1 ]]; then
 		avis error "Acción bloqueada" "La petición venía de otra página web y no se ha ejecutado. Si la has enviado tú, vuelve a hacerlo desde esta interfaz."
@@ -266,32 +337,15 @@ EOF
 	fi
 }
 
+# pagina_fi [grafiques] -> tanca la pàgina i carrega el JavaScript
 pagina_fi() {
-	cat <<'EOF'
+	cat <<EOF
 </main>
-<script>
-// Confirmació d'accions delicades i estat "executant" als botons
-document.querySelectorAll('form').forEach(function (f) {
-  f.addEventListener('submit', function (ev) {
-    var msg = f.getAttribute('data-confirm');
-    if (msg && !window.confirm(msg)) { ev.preventDefault(); return; }
-    var b = ev.submitter || f.querySelector('button[type=submit]');
-    if (b) {
-      b.disabled = true;
-      b.classList.add('executant');
-      b.setAttribute('data-text', b.textContent);
-      b.textContent = 'Ejecutando…';
-    }
-  });
-});
-// Si es torna enrere amb la memòria cau, restaurar botons
-window.addEventListener('pageshow', function () {
-  document.querySelectorAll('button.executant').forEach(function (b) {
-    b.disabled = false; b.classList.remove('executant');
-    b.textContent = b.getAttribute('data-text');
-  });
-});
-</script>
+</div>
+</div>
+</div>
+$([[ "$1" == "grafiques" ]] && echo "<script src=\"$(recurs vendor/uPlot.iife.min.js)\"></script>")
+<script src="$(recurs jsbach.js)"></script>
 </body>
 </html>
 EOF

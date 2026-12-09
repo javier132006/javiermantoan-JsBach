@@ -107,7 +107,7 @@ $RESULTAT
 $(if [[ -n "$conf_int" ]] && ! existeix_iface "$conf_int"; then avis error "La interfaz WAN guardada no existe en este equipo" "La configuración usa <code>$(esc "$conf_int")</code>, que no está en esta máquina. Elige una de las interfaces de abajo y guarda; mientras tanto la WAN no se podrá iniciar."; fi)
 <div class="graella">
   <section class="bloc">
-    <h2>Estado $(badge "$ESTAT")</h2>
+    <h2>Estado $(badge_viu wan "$ESTAT")</h2>
 EOF
 if [[ -n "$MOTIU" ]]; then
 	echo "    <p>$(esc "$MOTIU")</p>"
@@ -139,7 +139,11 @@ cat <<EOF
   </section>
 </div>
 
-<section class="bloc" id="configuracio" style="margin-top:20px">
+<div class="trafic">
+$(grafica_trafic "$conf_int" activity "Tráfico de la WAN")
+</div>
+
+<section class="bloc" id="configuracio">
   <h2>Cambiar configuración</h2>
 EOF
 if [[ "$ESTAT" == "$ACTIVAT" ]]; then
@@ -232,4 +236,4 @@ cat <<EOF
 </script>
 EOF
 
-pagina_fi
+pagina_fi grafiques

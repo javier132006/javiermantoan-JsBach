@@ -191,7 +191,7 @@ cat <<EOF
     <p>La red interna se construye sobre el bridge <code>br0</code>: cada VLAN es una red con su puerta de enlace y cada puerto físico se asigna a una o varias VLAN.</p>
   </div>
   <div class="accions">
-    <span class="badge $([[ -n "$BR0" ]] && echo on || echo off)"><i class="led"></i>br0 $([[ -n "$BR0" ]] && esc "$BR0" || echo "no creado")</span>
+    $(badge_viu lan "$([[ -n "$BR0" ]] && echo "$ACTIVAT" || echo "$DESACTIVAT")")
 EOF
 boto_accio "$URL" iniciar "Iniciar LAN" iniciar
 boto_accio "$URL" aturar "Detener LAN" aturar "Se eliminará el bridge br0 y la red interna quedará sin servicio. ¿Continuar?"
@@ -206,6 +206,11 @@ if [[ -n "$FALTEN" ]]; then
 fi
 if [[ -n "$BR0" ]]; then
 	avis info "La LAN está en marcha" "Los cambios en VLAN y puertos se guardan en la base de datos y se aplican al detener e iniciar de nuevo la LAN."
+fi
+
+# ---------------- Trànsit del bridge (només si està creat) ----------------
+if [[ -n "$BR0" ]]; then
+	echo "<div class=\"trafic\">$(grafica_trafic br0 activity "Tráfico de la LAN")</div>"
 fi
 
 # ---------------- VLANs ----------------
@@ -463,4 +468,4 @@ cat <<EOF
 </script>
 EOF
 
-pagina_fi
+pagina_fi grafiques

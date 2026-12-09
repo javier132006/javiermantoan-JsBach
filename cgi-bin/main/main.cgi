@@ -45,7 +45,7 @@ presa_mapa() {
 	local text_rol="sin etiqueta"
 	[[ "$rol" == "tag" ]] && text_rol="etiquetada"
 	cat <<EOF
-        <a class="port-mapa $rol $estat" href="$URL_BASE/lan/lan.cgi#ports" title="$(esc "$iface"): $titol, VLAN $text_rol">
+        <a class="port-mapa $rol $estat" data-port="$(esc "$iface")" href="$URL_BASE/lan/lan.cgi#ports" title="$(esc "$iface"): $titol, VLAN $text_rol">
           <span class="presa" aria-hidden="true"><i></i><i></i></span>
           <span class="port-nom">$(esc "$iface")</span>
           <span class="port-rol">$text_rol</span>
@@ -67,7 +67,7 @@ xarxa_interna() {
 		done <<< "$PORTS_MAPA"
 		cat <<EOF
     <div class="vlan-branca">
-      <a class="vlan-node $estat" data-mapa="vlan" href="$URL_BASE/lan/lan.cgi#vlans">
+      <a class="vlan-node $estat" data-mapa="vlan" data-vid="$(esc "$vid")" href="$URL_BASE/lan/lan.cgi#vlans">
         <span class="node-nom"><span class="vid">$(esc "$vid")</span>$(esc "$nom")</span>
         <span class="node-det">$(esc "$xarxa")</span>
         <span class="node-det">puerta ${gw%/*}</span>
@@ -107,6 +107,7 @@ cat <<EOF
     <h1>Panel del router</h1>
     <p>Estado de la salida a Internet, del enrutamiento y de la red interna. Pulsa cualquier tramo para gestionarlo.</p>
   </div>
+  <div class="accions"><span class="directe aturat" data-directe>Conectando</span></div>
 </header>
 EOF
 PROBLEMES=""
@@ -118,28 +119,47 @@ if [[ -n "$FALTEN" ]]; then
 fi
 [[ -n "$PROBLEMES" ]] && avis error "La configuración guardada no coincide con este equipo" "<ul>$PROBLEMES</ul>"
 
+targeta_equip() { # <clau> <icona> <titol> [sense barra]
+	cat <<EOT
+  <div class="bloc">
+    <div class="equip-cap">$(icona "$2")$3</div>
+    <div class="equip-valor" data-equip="$1">—</div>
+    $([[ -z "$4" ]] && echo "<div class=\"progress\"><div class=\"progress-bar\" data-equip-barra=\"$1\" style=\"width:0\"></div></div>")
+    <div class="equip-det" data-equip="$5">&nbsp;</div>
+  </div>
+EOT
+}
+
 cat <<EOF
+<section class="equip" aria-label="Estado del equipo">
+$(targeta_equip cpu cpu "Procesador" "" carrega)
+$(targeta_equip mem device-sd-card "Memoria" "" mem-det)
+$(targeta_equip disc database "Disco" "" disc-det)
+$(targeta_equip temp temperature "Temperatura" "" temp-det)
+$(targeta_equip uptime clock "Encendido desde hace" no uptime-det)
+</section>
 
 <section class="mapa" id="mapa" aria-label="Mapa de la red">
+<div class="mapa-cap"><h2>Mapa de la red</h2></div>
 <div class="topologia">
   <div class="node nuvol">
-    <span class="node-nom">Internet</span>
+    <span class="node-nom">$(icona cloud)Internet</span>
     <span class="node-det">${P_PE:+puerta $(esc "$P_PE")}</span>
   </div>
-  <div class="cable $(led_class "$WAN_ESTAT")" aria-hidden="true"></div>
-  <a class="node $(led_class "$WAN_ESTAT")" href="$URL_BASE/wan/wan.cgi">
+  <div class="cable $(led_class "$WAN_ESTAT")" data-mapa-cable="wan" aria-hidden="true"></div>
+  <a class="node $(led_class "$WAN_ESTAT")" data-mapa-node="wan" href="$URL_BASE/wan/wan.cgi">
     <span class="node-nom"><span class="led $(led_class "$WAN_ESTAT")"></span>WAN</span>
     <span class="node-det">$(esc "${P_INT:-sin interfaz}") ($(esc "${P_MODE:-—}"))</span>
     <span class="node-det">$(esc "${WAN_IP_ACTUAL:-sin dirección}")</span>
   </a>
-  <div class="cable $(led_class "$ENR_ESTAT")" aria-hidden="true"></div>
-  <a class="node $(led_class "$ENR_ESTAT")" href="$URL_BASE/enrutar/enrutar.cgi">
+  <div class="cable $(led_class "$ENR_ESTAT")" data-mapa-cable="enrutar" aria-hidden="true"></div>
+  <a class="node $(led_class "$ENR_ESTAT")" data-mapa-node="enrutar" href="$URL_BASE/enrutar/enrutar.cgi">
     <span class="node-nom"><span class="led $(led_class "$ENR_ESTAT")"></span>$(esc "$HOSTNAME")</span>
     <span class="node-det">reenvío IPv4 + NAT</span>
     <span class="node-det">$([[ "$ENR_ESTAT" == "$ACTIVAT" ]] && echo "enrutando" || echo "sin enrutar")</span>
   </a>
-  <div class="cable $LAN_LED" aria-hidden="true"></div>
-  <a class="node $LAN_LED" data-mapa="lan" href="$URL_BASE/lan/lan.cgi">
+  <div class="cable $LAN_LED" data-mapa-cable="lan" aria-hidden="true"></div>
+  <a class="node $LAN_LED" data-mapa="lan" data-mapa-node="lan" href="$URL_BASE/lan/lan.cgi">
     <span class="node-nom"><span class="led $LAN_LED"></span>LAN</span>
     <span class="node-det">br0 $([[ -n "$BR0" ]] && esc "$BR0" || echo "no creado")</span>
     <span class="node-det">${N_VLAN:-0} VLAN, ${N_PORTS:-0} puertos</span>
@@ -163,8 +183,8 @@ $(xarxa_interna)
   var svg = mapa.querySelector('.cables-mapa');
   var lan = mapa.querySelector('[data-mapa=lan]');
   var vlans = mapa.querySelectorAll('[data-mapa=vlan]');
-  var lanOn = lan.classList.contains('on');
   function dibuixa() {
+    var lanOn = lan.classList.contains('on');
     var m = mapa.getBoundingClientRect();
     svg.setAttribute('viewBox', '0 0 ' + m.width + ' ' + m.height);
     var l = lan.getBoundingClientRect();
@@ -190,9 +210,10 @@ $(xarxa_interna)
   dibuixa();
   if (window.ResizeObserver) new ResizeObserver(dibuixa).observe(mapa);
   else window.addEventListener('resize', dibuixa);
+  document.addEventListener('jsbach:mapa', dibuixa);
 })();
 </script>
-<p class="ajuda arrencada">$(
+<p class="ajuda arrencada">$(icona clock)$(
 	noms=""
 	for m in wan lan enrutar; do
 		[[ " $ARRENCADA " == *" $m "* ]] && noms+="${noms:+, }$(case $m in wan) echo WAN;; lan) echo LAN;; enrutar) echo Enrutar;; esac)"
@@ -201,9 +222,14 @@ $(xarxa_interna)
 	else echo "Al encender el equipo no se iniciará ningún módulo: se inician automáticamente los que estén en marcha."; fi
 )</p>
 
+<section class="trafic" aria-label="Tráfico de red">
+$(grafica_trafic "$P_INT" world "Tráfico WAN")
+$(grafica_trafic br0 network "Tráfico LAN")
+</section>
+
 <div class="graella">
   <section class="bloc modul">
-    <h2>WAN $(badge "$WAN_ESTAT")</h2>
+    <h2><span>$(icona world) WAN</span> $(badge_viu wan "$WAN_ESTAT")</h2>
     <p class="motiu">$(if [[ -n "$WAN_MOTIU" ]]; then esc "$WAN_MOTIU"; else echo "Salida a Internet por $(esc "${P_INT:-—}") en modo $(esc "${P_MODE:-—}")."; fi)</p>
     <div class="peu">
 EOF
@@ -215,7 +241,7 @@ cat <<EOF
   </section>
 
   <section class="bloc modul">
-    <h2>Enrutar $(badge "$ENR_ESTAT")</h2>
+    <h2><span>$(icona route) Enrutar</span> $(badge_viu enrutar "$ENR_ESTAT")</h2>
     <p class="motiu">Reenvía el tráfico de la LAN hacia Internet con NAT sobre $(esc "${P_INT:-la interfaz WAN}").</p>
     <div class="peu">
 EOF
@@ -226,7 +252,7 @@ cat <<EOF
   </section>
 
   <section class="bloc modul">
-    <h2>LAN <span class="badge $LAN_LED"><i class="led"></i>$([[ -n "$BR0" ]] && echo "br0 creado" || echo "br0 no creado")</span></h2>
+    <h2><span>$(icona network) LAN</span> $(badge_viu lan "$([[ -n "$BR0" ]] && echo "$ACTIVAT" || echo "$DESACTIVAT")")</h2>
     <p class="motiu">${N_VLAN:-0} VLAN definidas y ${N_PORTS:-0} puertos asignados al bridge.</p>
     <div class="peu">
 EOF
@@ -239,4 +265,4 @@ cat <<EOF
 </div>
 EOF
 
-pagina_fi
+pagina_fi grafiques

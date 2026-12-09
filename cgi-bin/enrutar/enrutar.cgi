@@ -62,14 +62,14 @@ cat <<EOF
 $RESULTAT
 <div class="graella">
   <section class="bloc">
-    <h2>Estado $(badge "$ESTAT")</h2>
+    <h2>Estado $(badge_viu enrutar "$ESTAT")</h2>
     <dl class="dades">
       <dt>Reenvío IPv4</dt><dd>$([[ "$FORWARD" == "1" ]] && echo "activado (ip_forward = 1)" || echo "desactivado (ip_forward = ${FORWARD:-?})")</dd>
       <dt>NAT de salida</dt><dd>MASQUERADE por $(esc "${WAN_INT:-—}")</dd>
     </dl>
   </section>
   <section class="bloc">
-    <h2>Depende de la WAN $(badge "$WAN_ESTAT")</h2>
+    <h2>Depende de la WAN $(badge_viu wan "$WAN_ESTAT")</h2>
     <p class="ajuda">El NAT se aplica sobre la interfaz configurada en la WAN. Si cambias la interfaz WAN con el enrutamiento activo, detenlo antes para que se elimine la regla correcta.</p>
     <a class="btn" href="$URL_BASE/wan/wan.cgi">Ir a WAN</a>
   </section>

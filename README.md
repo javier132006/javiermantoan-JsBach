@@ -55,7 +55,9 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 
 ### Interfaz web
 
-- **Panel:** esquema Internet, WAN, router y LAN con el estado de cada tramo.
+Hecha con [Tabler](https://tabler.io) (iconos de Tabler Icons y gráficas con uPlot), copiados dentro del proyecto para que funcione sin Internet. Tema claro u oscuro según el sistema, con un botón para cambiarlo. Los estados, el mapa y las gráficas se actualizan solos cada pocos segundos.
+
+- **Panel:** CPU, memoria, disco, temperatura y tiempo encendido del router; mapa de la red (Internet, WAN, router, LAN, VLAN y puertos) y tráfico en tiempo real de la WAN y la LAN.
 - **WAN, LAN y Enrutar:** iniciar, detener y configurar cada módulo.
 - **Switchs:** lista de switchs con su estado; en cada uno, qué VLAN lleva cada puerto, enviar la configuración, guardarla en el switch y copias.
 - **Copias:** crear, descargar y restaurar copias de seguridad.
@@ -121,7 +123,7 @@ La columna del PVID cambia según el firmware de TP-Link; JSBach la detecta sola
 ## Estructura
 
 ```
-cgi-bin/    interfaz web (CGI en Bash)
+cgi-bin/    interfaz web (CGI en Bash); static/ tiene Tabler, iconos, uPlot y sus licencias (LLICENCIES.md)
 install/    instalador, servicios systemd y configuración de Apache
 scripts/    módulos, base de datos y validaciones comunes (utils/utils)
 system/     consola (jsbach_cli), cliente (client_jsbach) y arranque automático
