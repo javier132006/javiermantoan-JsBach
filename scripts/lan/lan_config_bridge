@@ -38,7 +38,7 @@ fnc_lan_bridge_existeix() {
 ######################################################################
 
 fnc_lan_config_bridge_guardar() {
-	echo fnc_lan_config_bridge_guardar
+	#echo fnc_lan_config_bridge_guardar
 
 	MSG="Error: son tres arguments: intefaç untag tag"
 
@@ -66,7 +66,7 @@ fnc_lan_config_bridge_guardar() {
 }
 
 fnc_lan_config_bridge_esborrar() {
-	echo fnc_lan_config_bridge_esborrar
+	#echo fnc_lan_config_bridge_esborrar
 
 
 	MSG="Error: un argument: interfaç "
@@ -92,7 +92,7 @@ fnc_lan_config_bridge_esborrar() {
 
 
 fnc_lan_config_bridge_modificar() {
-	echo fnc_lan_config_bridge_modificar
+	#echo fnc_lan_config_bridge_modificar
 
 	MSG="Error: son tres arguments: intefaç untag tag"
 
@@ -120,6 +120,26 @@ fnc_lan_config_bridge_modificar() {
 	echo "Port $interface modificat"
 }
 
+# Sense arguments mostra tots els ports del bridge; amb una interfície, només aquella
 fnc_lan_config_bridge_mostrar() {
-	echo fnc_lan_config_bridge_mostrar
+	#echo fnc_lan_config_bridge_mostrar
+	local filtre="" files interface vlan_untag vlans_tag estat
+	if [[ -n "$1" ]]; then
+		es_iface "$1" || error "nom d'interfície no vàlid: '$1'"
+		filtre="WHERE interface='$1'"
+	fi
+	files="$(sqlite3 -separator '|' "$DIR_BD/$BD" "
+	SELECT interface, vlan_untag, vlans_tag FROM bridge_ports $filtre ORDER BY interface;")"
+	if [[ -z "$files" ]]; then
+		[[ -n "$1" ]] && error "el port $1 no és al bridge"
+		echo "No hi ha cap port al bridge"
+		return
+	fi
+	printf '%-12s %-16s %-16s %s\n' "PORT" "SENSE ETIQUETA" "ETIQUETADES" "A L'EQUIP"
+	while IFS='|' read -r interface vlan_untag vlans_tag; do
+		existeix_iface "$interface" && estat="existeix" || estat="NO EXISTEIX"
+		[[ "$vlan_untag" == "0" ]] && vlan_untag="cap"
+		[[ "$vlans_tag" == "0" ]] && vlans_tag="cap"
+		printf '%-12s %-16s %-16s %s\n' "$interface" "$vlan_untag" "$vlans_tag" "$estat"
+	done <<< "$files"
 }

@@ -42,7 +42,7 @@ fnc_lan_vlan_existeix() {
 ######################################################################
 
 fnc_lan_config_vlan_guardar() {
-	echo fnc_lan_config_vlan_guardar
+	#echo fnc_lan_config_vlan_guardar
 
 	MSG="Error: son quatre arguments: vid nom ip_xarxa ip_gateway"
 
@@ -77,7 +77,7 @@ fnc_lan_config_vlan_guardar() {
 }
 
 fnc_lan_config_vlan_esborrar() {
-	echo fnc_lan_config_vlan_esborrar
+	#echo fnc_lan_config_vlan_esborrar
 
 	MSG="Error: un argument: vid "
 
@@ -112,7 +112,7 @@ fnc_lan_config_vlan_esborrar() {
 }
 
 fnc_lan_config_vlan_modificar() {
-	echo fnc_lan_config_vlan_modificar
+	#echo fnc_lan_config_vlan_modificar
 
 	MSG="Error: son quatre arguments: vid nom ip_xarxa ip_gateway"
 
@@ -152,6 +152,24 @@ fnc_lan_config_vlan_modificar() {
 	echo "VLAN $vid modificada"
 }
 
+# Sense arguments mostra totes les VLAN; amb un VID, només aquella
 fnc_lan_config_vlan_mostrar() {
-	echo fnc_lan_config_vlan_mostrar
+	#echo fnc_lan_config_vlan_mostrar
+	local filtre="" files vid nom ip_xarxa ip_gateway if_lan
+	if [[ -n "$1" ]]; then
+		es_vid "$1" || error "el VID '$1' no és vàlid (1-4094)"
+		filtre="WHERE vlan.vid=$((10#$1))"
+	fi
+	files="$(sqlite3 -separator '|' "$DIR_BD/$BD" "
+	SELECT vlan.vid, vlan.nom, lan.ip_xarxa, lan.ip_gateway, lan.if_lan
+	FROM vlan JOIN lan ON vlan.lan_id = lan.id $filtre ORDER BY vlan.vid;")"
+	if [[ -z "$files" ]]; then
+		[[ -n "$1" ]] && error "la VLAN $1 no existeix"
+		echo "No hi ha cap VLAN"
+		return
+	fi
+	printf '%-6s %-16s %-18s %-18s %s\n' "VID" "NOM" "XARXA" "PORTA ENLLAC" "INTERFICIE"
+	while IFS='|' read -r vid nom ip_xarxa ip_gateway if_lan; do
+		printf '%-6s %-16s %-18s %-18s %s\n' "$vid" "$nom" "$ip_xarxa" "$ip_gateway" "$if_lan"
+	done <<< "$files"
 }

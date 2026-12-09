@@ -4,7 +4,7 @@
 ###  Iniciar
 ######################################################################
 fnc_lan_iniciar() {
-	echo fnc_lan_iniciar
+	#echo fnc_lan_iniciar
 
 	[[ -e /sys/class/net/br0 ]] && error "la LAN ja està iniciada (br0 existeix); atura-la primer"
 
@@ -60,7 +60,7 @@ fnc_lan_iniciar() {
 ###  Aturar
 ######################################################################
 fnc_lan_aturar() {
-	echo fnc_lan_aturar
+	#echo fnc_lan_aturar
 
 	[[ -e /sys/class/net/br0 ]] || error "la LAN ja està aturada (br0 no existeix)"
 
