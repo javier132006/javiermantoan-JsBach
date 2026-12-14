@@ -241,34 +241,94 @@ fnc_switch_enviar() {
 }
 
 ######################################################################
-###  Salvar: running-config -> startup-config per SSH
-###  Els TP-Link no ho permeten per SNMP: s'entra per SSH amb expect
+###  SSH: ordres a la consola del switch (switch_ssh.exp)
+###  fnc_switch_ssh <nom> <accio> [VAR=valor ...] -> deixa SSH_SORTIDA
 ######################################################################
-fnc_switch_salvar() {
-	local nom=$1 ip usuari port sortida codi
+fnc_switch_ssh() {
+	local nom=$1 accio=$2 ip usuari port
+	shift 2
 	IFS='|' read -r ip usuari port < <(sqlite3 "$DIR_BD/$BD" "SELECT ip, ssh_usuari, ssh_port FROM switchs WHERE nom='$nom';")
-	[[ -n "$usuari" ]] || error "el switch $nom no té usuari SSH: afegeix-lo a les dades d'accés per poder desar"
+	[[ -n "$usuari" ]] || error "el switch $nom no té usuari SSH: afegeix-lo a les dades d'accés"
 	command -v expect >/dev/null || error "falta el paquet expect (instal·la'l amb: sudo install_jsb -a)"
 
-	local SSH_PASS=""
+	local SSH_PASS="" AUTH_PASS="" PRIV_PASS=""
 	source "$DIR_SNMP/$nom.conf"
 	[[ -n "$SSH_PASS" ]] || error "falta la contrasenya SSH del switch $nom; torna-la a guardar"
 
 	mkdir -p "$DIR_DADES"
-	sortida="$(SW_IP="$ip" SW_SSH_USER="$usuari" SW_SSH_PASS="$SSH_PASS" SW_SSH_PORT="${port:-22}" \
-		SW_KNOWN_HOSTS="$DIR_DADES/ssh_known_hosts" expect -f "$DIR_SWITCH/switch_desa.exp" 2>&1)"
-	codi=$?
-	if ((codi == 0)); then
-		echo "Configuració desada al switch $nom (startup-config)"
-	else
-		error "no s'ha pogut desar al switch $nom: $(echo "$sortida" | grep -m1 '^ERROR:' | sed 's/^ERROR: *//')"
-	fi
+	SSH_SORTIDA="$(env "$@" SW_IP="$ip" SW_SSH_USER="$usuari" SW_SSH_PASS="$SSH_PASS" SW_SSH_PORT="${port:-22}" \
+		SW_KNOWN_HOSTS="$DIR_DADES/ssh_known_hosts" SW_ACCIO="$accio" expect -f "$DIR_SWITCH/switch_ssh.exp" 2>&1)"
+	local codi=$?
+	SSH_ERROR="$(echo "$SSH_SORTIDA" | grep -m1 '^ERROR:' | sed 's/^ERROR: *//')"
+	return $codi
 }
 
 ######################################################################
-###  Còpia a JSBach: VLANs (amb els seus membres) i ports del switch
+###  Salvar: running-config -> startup-config per SSH
+###  Els TP-Link no ho permeten per SNMP: s'entra per SSH amb expect
 ######################################################################
+fnc_switch_salvar() {
+	local nom=$1
+	fnc_switch_ssh "$nom" desar || error "no s'ha pogut desar al switch $nom: $SSH_ERROR"
+	echo "Configuració desada al switch $nom (startup-config)"
+}
+
+######################################################################
+###  Reiniciar el switch (aplica la configuració d'arrencada)
+######################################################################
+fnc_switch_reiniciar() {
+	local nom=$1
+	fnc_switch_ssh "$nom" reiniciar || error "no s'ha pogut reiniciar el switch $nom: $SSH_ERROR"
+	echo "El switch $nom s'està reiniciant: tornarà a respondre en un o dos minuts"
+}
+
+######################################################################
+###  Còpies de la configuració
+###  - Amb SSH: configuració completa (show running-config) -> <nom>_<data>.cfg
+###    Es pot restaurar al mateix switch o a un altre (per TFTP).
+###  - Sense SSH: resum per SNMP (VLANs i ports) -> <data>.txt (no restaurable)
+###  Es guarden a $DIR_COPIES_SWITCH/<nom>/ (les .cfg només les llegeix root)
+######################################################################
+es_copia_cfg() { [[ "$1" =~ ^[A-Za-z0-9_-]{1,32}_[0-9]{8}-[0-9]{6}\.cfg$ ]]; }
+es_copia_txt() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}\.txt$ ]]; }
+
 fnc_switch_copia() {
+	local nom=$1 usuari
+	usuari="$(sqlite3 "$DIR_BD/$BD" "SELECT ssh_usuari FROM switchs WHERE nom='$nom';")"
+	if [[ -n "$usuari" ]]; then
+		fnc_switch_copia_ssh "$nom"
+	else
+		fnc_switch_copia_snmp "$nom"
+	fi
+}
+
+fnc_switch_copia_ssh() {
+	local nom=$1 dir fitxer config
+	fnc_switch_ssh "$nom" mostrar || error "no s'ha pogut llegir la configuració del switch $nom: $SSH_ERROR"
+	# Només el que hi ha entre les marques, sense l'eco de l'ordre, el prompt ni restes del paginador
+	# El paginador ("--More--") s'esborra amb retrocessos a la mateixa línia on comença el
+	# text següent: es treu només l'avís i els retrocessos, mai la línia sencera
+	config="$(echo "$SSH_SORTIDA" | sed -n '/^===INICI===/,/^===FI===/p' | sed '1d;$d' |
+		tr -d '\r' |
+		sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' \
+			-e 's/<--- [Mm][Oo][Rr][Ee] ---> \?//g; s/--[Mm][Oo][Rr][Ee]-- \?//g' \
+			-e 's/[Pp]ress any key to continue[^[:alnum:]]*//g; s/(Q to quit)//g' \
+			-e 's/\x08\+ *\x08\+//g; s/\x08//g' \
+			-e 's/^ \{8,\}//' |
+		grep -viE '^\s*show running-config\s*$' |
+		sed '$ { /[#>][[:space:]]*$/d }')"
+	[[ "$(echo "$config" | grep -c .)" -ge 3 ]] || error "el switch $nom ha tornat una configuració buida"
+
+	dir="$DIR_COPIES_SWITCH/$nom"
+	mkdir -p "$dir"
+	chmod 755 "$dir"
+	fitxer="$dir/${nom}_$(date '+%Y%m%d-%H%M%S').cfg"
+	(umask 077; printf '%s\n' "$config" > "$fitxer")
+	ls -1t "$dir"/*.cfg 2>/dev/null | tail -n +$((MAX_COPIES + 1)) | xargs -r rm -f
+	echo "Configuració completa del switch $nom guardada: $(basename "$fitxer")"
+}
+
+fnc_switch_copia_snmp() {
 	local nom=$1 dir fitxer ports vid v
 	fnc_snmp_prepara "$nom"
 	s_get_num "$OID_SYS_UPTIME" | grep -q '^[0-9]' || error "el switch $nom no respon per SNMP"
@@ -281,9 +341,11 @@ fnc_switch_copia() {
 
 	dir="$DIR_COPIES_SWITCH/$nom"
 	mkdir -p "$dir"
+	chmod 755 "$dir"
 	fitxer="$dir/$(date '+%Y%m%d-%H%M%S').txt"
 	{
-		echo "# Còpia del switch $nom ($SW_IP) feta per JSBach el $(date '+%Y-%m-%d %H:%M:%S')"
+		echo "# Resum del switch $nom ($SW_IP) fet per JSBach el $(date '+%Y-%m-%d %H:%M:%S')"
+		echo "# (per SNMP: no es pot restaurar; per a una còpia completa cal l'usuari SSH)"
 		echo "# Nom: $(s_get "$OID_SYS_NAME")"
 		echo "# Model: $(s_get "$OID_SYS_DESCR" | head -n1)"
 		echo
@@ -299,14 +361,80 @@ fnc_switch_copia() {
 	} > "$fitxer"
 	chmod 644 "$fitxer"
 	ls -1t "$dir"/*.txt 2>/dev/null | tail -n +$((MAX_COPIES + 1)) | xargs -r rm -f
-	echo "Còpia del switch $nom guardada: $(basename "$fitxer")"
+	echo "Resum del switch $nom guardat: $(basename "$fitxer") (sense SSH no es pot fer una còpia completa)"
 }
 
-# Còpies guardades: fitxer|mida|data
+# Còpies d'un switch: fitxer|mida|data|tipus (cfg = completa, txt = resum), de la més nova a la més antiga
 fnc_switch_copies() {
-	local f
+	local f t
 	[[ -d "$DIR_COPIES_SWITCH/$1" ]] || return 0
-	for f in $(ls -1t "$DIR_COPIES_SWITCH/$1"/*.txt 2>/dev/null); do
-		echo "$(basename "$f")|$(stat -c %s "$f")|$(date -r "$f" '+%Y-%m-%d %H:%M:%S')"
+	for f in $(ls -1t "$DIR_COPIES_SWITCH/$1"/*.cfg "$DIR_COPIES_SWITCH/$1"/*.txt 2>/dev/null); do
+		t="${f##*.}"
+		echo "$(basename "$f")|$(stat -c %s "$f")|$(date -r "$f" '+%Y-%m-%d %H:%M:%S')|$t"
 	done
+}
+
+# Totes les còpies completes de tots els switchs (per importar-ne una a un switch nou): nom|fitxer|data
+fnc_switch_totes_copies() {
+	local f d
+	for f in $(ls -1t "$DIR_COPIES_SWITCH"/*/*.cfg 2>/dev/null); do
+		d="$(basename "$(dirname "$f")")"
+		echo "$d|$(basename "$f")|$(date -r "$f" '+%Y-%m-%d %H:%M:%S')"
+	done
+}
+
+# Contingut d'una còpia (per descarregar-la des de la web)
+fnc_switch_veure_copia() {
+	local nom=$1 fitxer=$2
+	es_copia_cfg "$fitxer" || es_copia_txt "$fitxer" || error "nom de còpia no vàlid: '$fitxer'"
+	[[ -f "$DIR_COPIES_SWITCH/$nom/$fitxer" ]] || error "la còpia $fitxer no existeix"
+	cat "$DIR_COPIES_SWITCH/$nom/$fitxer"
+}
+
+######################################################################
+###  Restaurar: el switch es descarrega una còpia completa per TFTP
+###  (dnsmasq a la VLAN 1) amb "copy tftp startup-config"
+###  fnc_switch_restaurar <switch_desti> <switch_origen> <fitxer.cfg>
+######################################################################
+fnc_switch_restaurar() {
+	local desti=$1 origen=$2 fitxer=$3 iface ip_tftp ip_sw xarxa engegat=0 temporal
+	es_nom "$origen" || error "nom de switch d'origen no vàlid: '$origen'"
+	es_copia_cfg "$fitxer" || error "només es poden restaurar còpies completes (.cfg): '$fitxer'"
+	[[ -f "$DIR_COPIES_SWITCH/$origen/$fitxer" ]] || error "la còpia $origen/$fitxer no existeix"
+	[[ -n "$(sqlite3 "$DIR_BD/$BD" "SELECT ssh_usuari FROM switchs WHERE nom='$desti';")" ]] ||
+		error "el switch $desti no té usuari SSH: cal per demanar-li que es descarregue la configuració"
+
+	# El switch ha d'arribar al router per la VLAN 1, on escolta el TFTP
+	read -r iface ip_tftp xarxa < <(sqlite3 -separator ' ' "$DIR_BD/$BD" "
+	SELECT lan.if_lan, lan.ip_gateway, lan.ip_xarxa FROM vlan JOIN lan ON vlan.lan_id = lan.id WHERE vlan.vid = 1;")
+	ip_tftp="${ip_tftp%/*}"
+	ip_sw="$(sqlite3 "$DIR_BD/$BD" "SELECT ip FROM switchs WHERE nom='$desti';")"
+	if ! ip_dins_xarxa "$ip_sw" "$xarxa"; then
+		echo "Avís: la IP del switch ($ip_sw) no és de la VLAN 1 ($xarxa): potser no arribarà al TFTP"
+	fi
+
+	# Abans de res, una còpia de com està ara el switch de destí (si es pot)
+	( fnc_switch_copia_ssh "$desti" >/dev/null 2>&1 ) && echo "Còpia prèvia del switch $desti feta"
+
+	# Servidor TFTP: si no està en marxa, s'engega només per a aquesta restauració
+	if ! "$DIR_TFTP/tftp" estat | head -n1 | grep -qx "$ACTIVAT"; then
+		local sortida_tftp
+		sortida_tftp="$("$DIR_TFTP/tftp" iniciar 2>&1)" || error "no s'ha pogut engegar el servidor TFTP: ${sortida_tftp#Error: }"
+		engegat=1
+	fi
+
+	# La còpia només és visible al TFTP mentre dura la restauració, amb un nom aleatori
+	mkdir -p "$DIR_TFTP_ARREL"
+	temporal="jsbach-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n').cfg"
+	cp "$DIR_COPIES_SWITCH/$origen/$fitxer" "$DIR_TFTP_ARREL/$temporal"
+	chmod 644 "$DIR_TFTP_ARREL/$temporal"
+
+	fnc_switch_ssh "$desti" importar SW_TFTP_IP="$ip_tftp" SW_FITXER="$temporal"
+	local codi=$?
+	rm -f "$DIR_TFTP_ARREL/$temporal"
+	((engegat)) && "$DIR_TFTP/tftp" aturar >/dev/null 2>&1
+
+	((codi == 0)) || error "el switch $desti no ha pogut importar la configuració: $SSH_ERROR"
+	echo "Configuració $fitxer importada al switch $desti com a configuració d'arrencada"
+	echo "S'aplicarà quan el switch es reinicie (switch reiniciar $desti)"
 }

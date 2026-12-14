@@ -54,7 +54,7 @@ fnc_switch_configurar() {
 ###  MAIN
 ######################################################################
 
-MSG="Error: opcio desconeguda falta [ llistar | estat | ports | vlans | configurar | enviar | salvar | copia | copies ]"
+MSG="Error: opcio desconeguda falta [ llistar | estat | ports | vlans | configurar | enviar | salvar | copia | copies | veure-copia | totes-copies | restaurar | reiniciar ]"
 
 if [ $# -lt 1 ]; then
 	echo "$MSG"
@@ -66,7 +66,7 @@ shift
 
 # Les ordres que actuen sobre un switch concret
 case "$OPCIO_1" in
-estat | ports | vlans | enviar | salvar | copia | copies)
+estat | ports | vlans | enviar | salvar | copia | copies | veure-copia | restaurar | reiniciar)
 	[[ -n "$1" ]] || error "falta el nom del switch"
 	es_nom "$1" || error "nom de switch no vàlid: '$1'"
 	fnc_switch_existeix "$1" || error "el switch $1 no existeix"
@@ -104,6 +104,20 @@ copia)
 	;;
 copies)
 	fnc_switch_copies "$1"
+	;;
+veure-copia)
+	fnc_switch_veure_copia "$1" "$2"
+	;;
+totes-copies)
+	fnc_switch_totes_copies
+	;;
+restaurar)
+	# restaurar <switch_desti> <switch_origen> <fitxer.cfg>
+	[[ $# -ge 3 ]] || error "son tres arguments: switch_desti switch_origen fitxer.cfg"
+	fnc_switch_restaurar "$1" "$2" "$3"
+	;;
+reiniciar)
+	fnc_switch_reiniciar "$1"
 	;;
 *)
 	echo "$MSG"

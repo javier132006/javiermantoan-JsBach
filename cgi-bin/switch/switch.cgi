@@ -40,7 +40,30 @@ if [[ $SRV_OK -eq 1 ]]; then
 		;;
 	copia)
 		SORTIDA="$(ordre "switch copia $NOM")"
-		RESULTAT="$(avis_ordre "$SORTIDA" "Copia guardada en JSBach" "Tienes la copia en la lista de copias de este switch." "No se ha podido hacer la copia")"
+		if echo "$SORTIDA" | grep -q '\.cfg'; then
+			detall="Es la configuración completa del switch: puedes restaurarla en este switch o importarla en otro."
+		else
+			detall="Sin usuario SSH solo se ha podido guardar un resumen de VLAN y puertos (no se puede restaurar). Añade el usuario SSH en «Datos de acceso» para hacer copias completas."
+		fi
+		RESULTAT="$(avis_ordre "$SORTIDA" "Copia guardada en JSBach" "$detall" "No se ha podido hacer la copia")"
+		;;
+	restaurar)
+		# copia = "<switch_origen>:<fitxer.cfg>"
+		copia="$(param copia)"; origen="${copia%%:*}"; fitxer="${copia#*:}"
+		if es_nom "$origen" && [[ "$fitxer" =~ ^[A-Za-z0-9_-]{1,32}_[0-9]{8}-[0-9]{6}\.cfg$ ]]; then
+			SORTIDA="$(ordre "switch restaurar $NOM $origen $fitxer")"
+			if [[ -z "$(error_script "$SORTIDA")" ]]; then
+				RESULTAT="$(avis ok "Configuración importada en $NOM" "El switch se ha descargado <code>$(esc "$fitxer")</code> por TFTP y la ha guardado como configuración de arranque. Se aplicará cuando se reinicie.<div class=\"mt-2\">$(boto_accio "$URL" reiniciar "Reiniciar el switch ahora" aturar "El switch se reiniciará y la red que pasa por él se cortará uno o dos minutos. ¿Continuar?")</div>")$(sortida_script "$SORTIDA")"
+			else
+				RESULTAT="$(avis_ordre "$SORTIDA" "" "" "No se ha podido importar la configuración")"
+			fi
+		else
+			RESULTAT="$(avis error "Copia no válida")"
+		fi
+		;;
+	reiniciar)
+		SORTIDA="$(ordre "switch reiniciar $NOM")"
+		RESULTAT="$(avis_ordre "$SORTIDA" "El switch se está reiniciando" "Tardará uno o dos minutos en volver a responder." "No se ha podido reiniciar el switch")"
 		;;
 	ports)
 		# Només s'envien els ports que han canviat
@@ -114,6 +137,8 @@ if [[ $SRV_OK -eq 1 ]]; then
 		PORTS_SWITCH="$(ordre "switch ports $NOM" | grep -v '^Error:')"
 	fi
 	COPIES="$(ordre "switch copies $NOM")"
+	TOTES="$(ordre "switch totes-copies")"
+	TFTP_ESTAT="$(ordre "tftp estat" | head -n1 | tr -d '[:space:]')"
 fi
 
 TIPUS="$(bd "SELECT tipus FROM switchs WHERE nom='$NOM';")"
@@ -277,23 +302,58 @@ cat <<EOF
 
 <section class="bloc" id="copies">
   <h2>Copias de la configuración</h2>
-  <p class="ajuda">Cada copia guarda las VLAN y los puertos del switch leídos por SNMP. Se conservan las $MAX_COPIES más recientes.</p>
+  <p class="ajuda">«Copia en JSBach» guarda la <strong>configuración completa</strong> del switch (la lee por SSH con <code>show running-config</code>). Para restaurarla, el switch se la descarga del servidor TFTP de JSBach (dnsmasq, VLAN 1) con <code>copy tftp startup-config</code> y queda como configuración de arranque. Se conservan las $MAX_COPIES más recientes. Las copias de «Resumen» (sin SSH) solo sirven de consulta.</p>
+EOF
+if [[ -z "$SSH_USUARI" ]]; then
+	avis info "Este switch no tiene usuario SSH" "Sin SSH solo se pueden hacer resúmenes por SNMP y no se puede restaurar. Añádelo en «Datos de acceso»."
+fi
+cat <<EOF
   <div class="taula-scroll">
   <table>
-    <thead><tr><th>Fecha</th><th>Archivo</th><th><span class="saltar">Acciones</span></th></tr></thead>
+    <thead><tr><th>Fecha</th><th>Archivo</th><th>Tipo</th><th><span class="saltar">Acciones</span></th></tr></thead>
     <tbody>
 EOF
 if [[ -z "$COPIES" ]]; then
-	echo "<tr><td colspan=\"3\" class=\"buit\">Todavía no hay copias de este switch. Pulsa «Copia en JSBach» para hacer la primera.</td></tr>"
+	echo "<tr><td colspan=\"4\" class=\"buit\">Todavía no hay copias de este switch. Pulsa «Copia en JSBach» para hacer la primera.</td></tr>"
 fi
-while IFS='|' read -r fitxer mida data; do
-	[[ "$fitxer" =~ ^[0-9]{8}-[0-9]{6}\.txt$ ]] || continue
-	echo "      <tr><td class=\"nowrap\">$(esc "$data")</td><td class=\"mono\">$fitxer</td><td class=\"accions-fila\"><a class=\"btn petit\" href=\"$URL_BASE/switch/descarregar.cgi?nom=$NOM&amp;fitxer=$fitxer\">Descargar</a></td></tr>"
+while IFS='|' read -r fitxer mida data tipus; do
+	[[ "$fitxer" =~ ^([A-Za-z0-9_-]{1,32}_)?[0-9]{8}-[0-9]{6}\.(cfg|txt)$ ]] || continue
+	if [[ "$tipus" == "cfg" ]]; then
+		tipus_txt='<span class="badge on"><i class="led"></i>Completa</span>'
+		restaurar=""
+		[[ -n "$SSH_USUARI" ]] && restaurar="<form method=\"post\" action=\"$URL#copies\" class=\"inline\" data-confirm=\"¿Restaurar en $(esc "$NOM") la copia del $(esc "$data")? El switch la descargará por TFTP y será su configuración de arranque.\"><input type=\"hidden\" name=\"comand\" value=\"restaurar\"><input type=\"hidden\" name=\"copia\" value=\"$NOM:$fitxer\"><button type=\"submit\" class=\"btn petit\">$(icona refresh)Restaurar</button></form>"
+	else
+		tipus_txt='<span class="badge na"><i class="led"></i>Resumen</span>'
+		restaurar=""
+	fi
+	echo "      <tr><td class=\"nowrap\">$(esc "$data")</td><td class=\"mono\">$fitxer</td><td>$tipus_txt</td><td class=\"accions-fila\"><a class=\"btn petit\" href=\"$URL_BASE/switch/descarregar.cgi?nom=$NOM&amp;fitxer=$fitxer\">$(icona download)Descargar</a>$restaurar</td></tr>"
 done <<< "$COPIES"
 cat <<EOF
     </tbody>
   </table>
   </div>
+EOF
+# Importar una còpia de qualsevol switch (per exemple, en un switch nou que substitueix un altre)
+if [[ -n "$SSH_USUARI" && -n "$TOTES" ]]; then
+	cat <<EOF
+  <h3 style="margin-top:1.25rem">Importar la configuración de otro switch</h3>
+  <p class="ajuda">Para un switch nuevo o reseteado: elige una copia completa de cualquier switch y este se la descargará por TFTP. Servidor TFTP: $(badge "$TFTP_ESTAT") (si está parado, JSBach lo enciende solo durante la importación).</p>
+  <form method="post" action="$URL#copies" class="camps" data-confirm="¿Importar esta configuración en $(esc "$NOM")? Será su configuración de arranque.">
+    <input type="hidden" name="comand" value="restaurar">
+    <div class="camp"><label for="f-copia">Copia</label>
+      <select id="f-copia" name="copia">
+EOF
+	while IFS='|' read -r origen fitxer data; do
+		es_nom "$origen" || continue
+		echo "        <option value=\"$origen:$fitxer\">$(esc "$origen") ($(esc "$data"))</option>"
+	done <<< "$TOTES"
+	cat <<EOF
+      </select></div>
+    <div class="camp" style="justify-content:flex-end"><button type="submit" class="btn primari">$(icona download)Importar en este switch</button></div>
+  </form>
+EOF
+fi
+cat <<EOF
 </section>
 
 <section class="bloc" id="acces">

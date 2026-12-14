@@ -13,6 +13,20 @@ RESULTAT=""
 ###  Accions
 ######################################################################
 
+# Servidor TFTP (dnsmasq)
+if [[ $SRV_OK -eq 1 ]]; then
+	case "$comand" in
+	tftp_iniciar)
+		SORTIDA="$(ordre "tftp iniciar")"
+		RESULTAT="$(avis_ordre "$SORTIDA" "Servidor TFTP en marcha" "Los switchs de la VLAN 1 ya pueden descargar configuraciones de JSBach." "No se ha iniciado el servidor TFTP")"
+		;;
+	tftp_aturar)
+		SORTIDA="$(ordre "tftp aturar")"
+		RESULTAT="$(avis_ordre "$SORTIDA" "Servidor TFTP detenido" "" "No se ha detenido el servidor TFTP")"
+		;;
+	esac
+fi
+
 if [[ $SRV_OK -eq 1 && "$comand" == "guardar" ]]; then
 	llegeix_form_switch 1
 	if [[ -n "$ERRORS" ]]; then
@@ -43,6 +57,9 @@ fi
 declare -A ESTAT DETALL
 if [[ $SRV_OK -eq 1 ]]; then
 	LLISTA="$(ordre "switch llistar")"
+	E_TFTP="$(ordre "tftp estat")"
+	TFTP_ESTAT="$(echo "$E_TFTP" | head -n1 | tr -d '[:space:]')"
+	TFTP_DETALL="$(echo "$E_TFTP" | sed -n 2p | sed 's/^Escolta a /Escucha en /; s/, port 69/, puerto 69/; s/^Cal la LAN en marxa (interfície /Necesita la LAN en marcha (interfaz /; s/^Aturat; escoltaria a /Detenido; escucharía en /')"
 	tmp="$(mktemp -d)"
 	while IFS='|' read -r nom _; do
 		es_nom "$nom" || continue
@@ -102,6 +119,18 @@ done <<< "$LLISTA"
 cat <<EOF
     </tbody>
   </table>
+  </div>
+</section>
+
+<section class="bloc" id="tftp">
+  <h2><span>$(icona server-2) Servidor TFTP (dnsmasq)</span> $(badge "$TFTP_ESTAT")</h2>
+  <p class="ajuda">Sirve las copias de configuración para que un switch (por ejemplo uno nuevo o reseteado) se las descargue con <code>copy tftp startup-config</code>. Solo escucha en la VLAN 1 (Admin) y solo hace de TFTP: sin DNS ni DHCP. Las copias solo están disponibles mientras dura una restauración, y si está parado JSBach lo enciende solo para restaurar.</p>
+  <p class="mono port-rol">$(esc "$TFTP_DETALL")</p>
+  <div class="accions">
+EOF
+boto_accio "$URL_SWITCHS#tftp" tftp_iniciar "Iniciar TFTP" iniciar
+boto_accio "$URL_SWITCHS#tftp" tftp_aturar "Detener TFTP" aturar
+cat <<EOF
   </div>
 </section>
 

@@ -10,8 +10,9 @@ source "$DIR_SYSTEM/../scripts/utils/variables.conf"
 
 [[ -s "$FITXER_ACTIUS" ]] || { echo "Cap mòdul per iniciar"; exit 0; }
 
-# L'ordre importa: primer la sortida a Internet, després la LAN i per últim el NAT
-for modul in wan lan enrutar; do
+# L'ordre importa: primer la sortida a Internet, després la LAN (i el TFTP, que hi escolta)
+# i per últim el NAT
+for modul in wan lan tftp enrutar; do
 	grep -qx "$modul" "$FITXER_ACTIUS" || continue
 	echo "Iniciant $modul..."
 	# Passa per jsbach_cli perquè quede al registre (usuari "arrencada")
