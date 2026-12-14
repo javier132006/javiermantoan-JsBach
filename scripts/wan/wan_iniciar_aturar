@@ -29,22 +29,6 @@ fnc_wan_atura_dhcpcd() { # <interfície>
 }
 
 ######################################################################
-###  NetworkManager (si està instal·lat: en un servidor no n'hi ha)
-######################################################################
-fnc_wan_hi_ha_nm() { systemctl cat NetworkManager.service >/dev/null 2>&1; }
-
-fnc_wan_nm() { # <on|off>
-	fnc_wan_hi_ha_nm || return 0
-	if [[ "$1" == "off" ]]; then
-		command -v nmcli >/dev/null && nmcli networking off
-		systemctl stop NetworkManager
-	else
-		systemctl start NetworkManager
-		command -v nmcli >/dev/null && nmcli networking on
-	fi
-}
-
-######################################################################
 ###  Tallafocs de la WAN
 ###  No s'accepta cap connexió nova que entri per la WAN (web, SSH...):
 ###  només respostes, ICMP i el DHCP. Tampoc es reenvia res de la WAN
@@ -96,16 +80,20 @@ fnc_wan_iniciar() {
 	fi
 	existeix_iface "$WAN_INT" || error "la interfície WAN '$WAN_INT' no existeix en aquest equip; configura'n una altra"
 	[[ "$WAN_MODE" == "dhcp" || "$WAN_MODE" == "manual" ]] || error "la WAN no està configurada (mode '$WAN_MODE')"
+	# Si la sessió SSH amb què s'administra l'equip passa per aquesta targeta, es tallaria
+	if [[ "$1" != "forcar" ]] && ifaces_ssh | grep -qxF "$WAN_INT"; then
+		error "hi ha una sessió SSH per $WAN_INT, la targeta WAN: iniciar la WAN la pot tallar. Tria una altra WAN o, si n'estàs segur, des de la consola: wan iniciar forcar"
+	fi
 
 	# Guardem amb quina configuració s'inicia per poder-la desfer després
 	mkdir -p "$DIR_RUN"
 	cp "$DIR_WAN/wan.conf" "$WAN_APLICADA"
 
+	atura_networkmanager
 	fnc_wan_tallafocs_on "$WAN_INT"
 
 	case "$WAN_MODE" in
 	dhcp)
-		fnc_wan_nm off
 		sysctl -w net.ipv6.conf.all.disable_ipv6=1
 		sysctl -w net.ipv6.conf.default.disable_ipv6=1
 		# Per si en quedava un d'abans: es comença sempre net, i només IPv4 (IPv6 està desactivat)
@@ -113,7 +101,6 @@ fnc_wan_iniciar() {
 		dhcpcd -4 "$WAN_INT"
 		;;
 	manual)
-		fnc_wan_nm off
 		sysctl -w net.ipv6.conf.all.disable_ipv6=1
 		sysctl -w net.ipv6.conf.default.disable_ipv6=1
 		ip a a $WAN_IP_MASC dev $WAN_INT
@@ -143,7 +130,6 @@ fnc_wan_aturar() {
 		fnc_wan_atura_dhcpcd "$WAN_INT"
 		sysctl -w net.ipv6.conf.all.disable_ipv6=0
 		sysctl -w net.ipv6.conf.default.disable_ipv6=0
-		fnc_wan_nm on
 		;;
 	manual)
 
@@ -153,15 +139,12 @@ fnc_wan_aturar() {
 		ip l s dev $WAN_INT down
 		sysctl -w net.ipv6.conf.all.disable_ipv6=0
 		sysctl -w net.ipv6.conf.default.disable_ipv6=0
-		fnc_wan_nm on
 		;;
 	esac
 
 	fnc_wan_tallafocs_off
 	rm -f "$WAN_APLICADA"
-	if fnc_wan_hi_ha_nm; then
-		echo "WAN aturada: NetworkManager torna a controlar la xarxa"
-	else
-		echo "WAN aturada"
-	fi
+	# NetworkManager no es torna a engegar: JSBach continua portant la xarxa
+	# (si no, es quedaria la WAN per DHCP i els ports de la LAN)
+	echo "WAN aturada"
 }

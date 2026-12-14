@@ -42,7 +42,9 @@ else
 	ESTAT="SENSE_SERVEI"; WAN_ESTAT="SENSE_SERVEI"
 fi
 
-FORWARD="$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)"
+# Apache no veu /proc a Ubuntu 26.04: ho diu el servei
+FORWARD=""
+[[ $SRV_OK -eq 1 ]] && FORWARD="$(ordre "sistema estat" | sed -n 's/^ip_forward=//p')"
 
 pagina_inici "Enrutar" enrutar
 

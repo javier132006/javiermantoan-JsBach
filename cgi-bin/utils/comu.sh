@@ -20,6 +20,14 @@ fi
 
 # Socket Unix del servei jsbach_srv (root:www-data, 660)
 SRV_SOCK="/run/jsbach.sock"
+
+# srv <segons> : envia l'entrada al servei i escriu la resposta.
+# Amb socat i no amb «nc -U»: a Ubuntu 26.04 Apache executa els CGI en un espai
+# de noms propi (PrivateTmp...) i el perfil d'AppArmor de nc.openbsd hi bloqueja
+# la connexió al socket. -t: després d'enviar l'ordre, espera la resposta sencera.
+srv() {
+	timeout "$1" socat -t "$1" - "UNIX-CONNECT:$SRV_SOCK" 2>/dev/null
+}
 URL_BASE="/jsbach"
 
 ######################################################################
@@ -83,10 +91,10 @@ esc() {
 # ordre "<text>"  -> sortida de l'ordre
 ordre() {
 	# "@usuari" al davant perquè el registre sàpiga qui ha fet cada canvi
-	echo "@${REMOTE_USER:-web} $*" | timeout 60 nc -U "$SRV_SOCK" 2>/dev/null
+	echo "@${REMOTE_USER:-web} $*" | srv 60
 }
 
-SRV_PROMPT="$(echo "prompt" | timeout 3 nc -U "$SRV_SOCK" 2>/dev/null)"
+SRV_PROMPT="$(echo "prompt" | srv 3)"
 if [[ -n "$SRV_PROMPT" ]]; then SRV_OK=1; else SRV_OK=0; fi
 
 # estat_de <modul> -> "ACTIVAT" | "DESACTIVAT" | "DESCONEGUT" | "SENSE_SERVEI"

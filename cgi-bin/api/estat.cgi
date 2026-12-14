@@ -3,7 +3,7 @@
 ###  API JSON per a l'actualització en directe de la interfície
 ###  GET /jsbach/api/estat.cgi           -> equip, interfícies i LAN
 ###  GET /jsbach/api/estat.cgi?moduls=1  -> a més, estat de WAN/LAN/Enrutar
-###  Només llegeix: /proc, /sys i el servei jsbach_srv (ordres "estat").
+###  Només llegeix: /sys i el servei jsbach_srv (ordres "estat" i "sistema estat").
 ######################################################################
 
 source "$(dirname "$0")/../utils/comu.sh"
@@ -12,32 +12,19 @@ echo "Content-Type: application/json; charset=utf-8"
 echo "Cache-Control: no-store"
 echo ""
 
-# --- CPU: dues lectures de /proc/stat separades 0,3 s ---
-cpu_mostra() { awk '/^cpu / { t = 0; for (i = 2; i <= NF; i++) t += $i; print t, $5 + $6 }' /proc/stat; }
-read -r t1 i1 <<< "$(cpu_mostra)"
-sleep 0.3
-read -r t2 i2 <<< "$(cpu_mostra)"
-cpu=0
-(( t2 > t1 )) && cpu=$(( (100 * ((t2 - t1) - (i2 - i1))) / (t2 - t1) ))
-
-# --- Memòria, disc, càrrega, temps encès ---
-mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
-mem_disp=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
-read -r disc_total disc_usat < <(df -kP / | awk 'NR == 2 { print $2, $3 }')
-read -r c1 c5 c15 _ < /proc/loadavg
-uptime_s=$(awk '{ printf "%d", $1 }' /proc/uptime)
-nuclis=$(nproc 2>/dev/null || echo 1)
-
-# --- Temperatura: la més alta dels sensors de CPU que hi haja ---
-temp=""
-for f in /sys/class/hwmon/hwmon*/temp*_input /sys/class/thermal/thermal_zone*/temp; do
-	[[ -r "$f" ]] || continue
-	v=$(<"$f")
-	[[ "$v" =~ ^[0-9]+$ ]] || continue
-	(( v > 0 && v < 150000 )) || continue
-	[[ -z "$temp" || v -gt temp ]] && temp=$v
-done
-[[ -n "$temp" ]] && temp=$(( temp / 1000 )) || temp=null
+# --- Equip: CPU, memòria, càrrega, temps encès i temperatura ---
+# Els dona el servei jsbach_srv: a Ubuntu 26.04 Apache no veu /proc
+# (ProtectProc=invisible, ProcSubset=pid). El que falti surt com a null.
+declare -A EQ=()
+if [[ $SRV_OK -eq 1 ]]; then
+	while IFS='=' read -r k v; do
+		[[ "$k" =~ ^[a-z_]+$ ]] && EQ[$k]="$v"
+	done <<< "$(ordre "sistema estat")"
+fi
+# num <valor> -> el número o null (així el JSON sempre és vàlid)
+num() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && echo "$1" || echo null; }
+read -r c1 c5 c15 _ <<< "${EQ[carrega]}"
+read -r disc_total disc_usat < <(df -kP / 2>/dev/null | awk 'NR == 2 { print $2, $3 }')
 
 # --- Interfícies: comptadors de trànsit i enllaç ---
 ifaces=""
@@ -70,5 +57,6 @@ fi
 
 printf '{"ok":true,"t":%s,"servei":%s,"sistema":{"cpu":%s,"nuclis":%s,"carrega":[%s,%s,%s],"mem_total":%s,"mem_disp":%s,"disc_total":%s,"disc_usat":%s,"temp":%s,"uptime":%s},"wan_int":"%s","br0":%s,"vlans":[%s],"ifaces":{%s}%s}\n' \
 	"$(date +%s%3N)" "$([[ $SRV_OK -eq 1 ]] && echo true || echo false)" \
-	"$cpu" "$nuclis" "$c1" "$c5" "$c15" "${mem_total:-0}" "${mem_disp:-0}" "${disc_total:-0}" "${disc_usat:-0}" "$temp" "$uptime_s" \
+	"$(num "${EQ[cpu]}")" "$(num "${EQ[nuclis]}")" "$(num "$c1")" "$(num "$c5")" "$(num "$c15")" \
+	"$(num "${EQ[mem_total]}")" "$(num "${EQ[mem_disp]}")" "$(num "$disc_total")" "$(num "$disc_usat")" "$(num "${EQ[temp]}")" "$(num "${EQ[uptime]}")" \
 	"$wan_int" "$br0" "$vlans" "$ifaces" "$moduls"

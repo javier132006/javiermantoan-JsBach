@@ -90,20 +90,30 @@
   /* Equip */
   function equip(s) {
     if (!document.querySelector('[data-equip]')) return;
-    posa('[data-equip=cpu]', s.cpu + '%');
-    barra('[data-equip-barra=cpu]', s.cpu);
-    posa('[data-equip=carrega]', 'carga ' + s.carrega.join(' · ') + ' (' + s.nuclis + ' núcleos)');
-    var usada = s.mem_total - s.mem_disp, pm = s.mem_total ? Math.round(100 * usada / s.mem_total) : 0;
-    posa('[data-equip=mem]', pm + '%');
-    barra('[data-equip-barra=mem]', pm);
-    posa('[data-equip=mem-det]', mida(usada) + ' de ' + mida(s.mem_total));
-    var pd = s.disc_total ? Math.round(100 * s.disc_usat / s.disc_total) : 0;
-    posa('[data-equip=disc]', pd + '%');
-    barra('[data-equip-barra=disc]', pd);
-    posa('[data-equip=disc-det]', mida(s.disc_usat) + ' de ' + mida(s.disc_total));
-    posa('[data-equip=temp]', s.temp === null ? '—' : s.temp + ' °C');
-    barra('[data-equip-barra=temp]', s.temp === null ? 0 : s.temp);
-    posa('[data-equip=uptime]', temps(s.uptime));
+    var nul = function (v) { return v === null || v === undefined; };
+    posa('[data-equip=cpu]', nul(s.cpu) ? '—' : s.cpu + '%');
+    barra('[data-equip-barra=cpu]', nul(s.cpu) ? 0 : s.cpu);
+    posa('[data-equip=carrega]', nul(s.carrega[0]) ? 'carga —' :
+      'carga ' + s.carrega.join(' · ') + (nul(s.nuclis) ? '' : ' (' + s.nuclis + ' núcleos)'));
+    if (nul(s.mem_total) || nul(s.mem_disp)) {
+      posa('[data-equip=mem]', '—'); barra('[data-equip-barra=mem]', 0); posa('[data-equip=mem-det]', '—');
+    } else {
+      var usada = s.mem_total - s.mem_disp, pm = s.mem_total ? Math.round(100 * usada / s.mem_total) : 0;
+      posa('[data-equip=mem]', pm + '%');
+      barra('[data-equip-barra=mem]', pm);
+      posa('[data-equip=mem-det]', mida(usada) + ' de ' + mida(s.mem_total));
+    }
+    if (nul(s.disc_total) || nul(s.disc_usat)) {
+      posa('[data-equip=disc]', '—'); barra('[data-equip-barra=disc]', 0); posa('[data-equip=disc-det]', '—');
+    } else {
+      var pd = s.disc_total ? Math.round(100 * s.disc_usat / s.disc_total) : 0;
+      posa('[data-equip=disc]', pd + '%');
+      barra('[data-equip-barra=disc]', pd);
+      posa('[data-equip=disc-det]', mida(s.disc_usat) + ' de ' + mida(s.disc_total));
+    }
+    posa('[data-equip=temp]', nul(s.temp) ? '—' : s.temp + ' °C');
+    barra('[data-equip-barra=temp]', nul(s.temp) ? 0 : s.temp);
+    posa('[data-equip=uptime]', nul(s.uptime) ? '—' : temps(s.uptime));
   }
 
   /* Mòduls i mapa */

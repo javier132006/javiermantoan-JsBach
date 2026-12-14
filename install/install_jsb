@@ -9,6 +9,22 @@ source install_variables.conf
 ###  Funcions
 ######################################################################
 
+# Un .conf conservat d'una versió anterior no té les variables noves:
+# s'hi afegeixen (amb el valor per defecte) les que li falten, sense tocar les que ja hi són
+fnc_afegeix_variables_noves() { # <conf nou> <conf conservat>
+	local linia var afegides=""
+	while IFS= read -r linia; do
+		[[ "$linia" =~ ^([A-Z_][A-Z0-9_]*)= ]] || continue
+		var="${BASH_REMATCH[1]}"
+		grep -q "^$var=" "$2" && continue
+		[[ -z "$afegides" ]] && printf '\n# Variables noves afegides per l%sinstal·lador (%s)\n' "'" "$(date '+%Y-%m-%d')" >> "$2"
+		printf '%s\n' "$linia" >> "$2"
+		afegides+=" $var"
+	done < "$1"
+	[[ -n "$afegides" ]] && echo "     + variables noves:$afegides"
+	return 0
+}
+
 fnc_copia_fitxers() {
 
 	echo "📁 Copiant fitxers a $DESTI_FINAL..."
@@ -41,6 +57,7 @@ fnc_copia_fitxers() {
 				echo "   + $f"
 			elif [[ -e "$DESTI_ABS/$f" ]]; then
 				echo "   = $f (es conserva la que ja hi havia)"
+				[[ "$f" == *.conf && -f "$ORIGEN_ABS/$f" ]] && fnc_afegeix_variables_noves "$ORIGEN_ABS/$f" "$DESTI_ABS/$f"
 			fi
 		done
 	fi
@@ -117,7 +134,8 @@ EOT
 	chown tftp: /srv/tftp 2>/dev/null
 	chmod 755 /srv/tftp
 	# Els fitxers que hi queden d'abans poden portar configuracions dels switchs
-	find /srv/tftp -maxdepth 1 -type f -name '*.conf' -delete 2>/dev/null
+	find /srv/tftp -maxdepth 1 -type f \( -name '*.conf' -o -name '*.cfg' -o -regextype posix-extended \
+		-regex '.*/[A-Za-z0-9_-]+-[0-9a-f]{16}' \) -delete 2>/dev/null
 	fnc_configura_sysctl
 	systemctl enable tftpd-hpa >/dev/null 2>&1
 	systemctl restart tftpd-hpa >/dev/null 2>&1 ||
@@ -235,6 +253,11 @@ fnc_instala_web() {
 
 	a2enmod -q $MODULS
 	a2ensite -q "$(basename "$APACHE_SITE_DEST" .conf)"
+	# La pàgina per defecte d'Apache (port 80) no cal i es veuria des de la LAN
+	if [[ -e /etc/apache2/sites-enabled/000-default.conf ]]; then
+		a2dissite -q 000-default
+		echo "   Desactivada la pàgina per defecte d'Apache (000-default, port 80)"
+	fi
 
 	if ! apache2ctl configtest 2>/dev/null; then
 		apache2ctl configtest
@@ -305,11 +328,11 @@ fnc_desinstala() {
 	read -r -p "Escriu SI per continuar: " resposta
 	[[ "$resposta" == "SI" ]] || { echo "Cancel·lat"; exit 0; }
 
-	# Primer s'aturen els mòduls perquè l'equip recupere la xarxa normal (NetworkManager)
+	# Primer s'aturen els mòduls (NetworkManager no es torna a engegar: es diu al final com fer-ho)
 	if [[ -x "$DESTI_FINAL/system/jsbach_cli" ]]; then
 		for modul in enrutar lan wan; do
 			echo "🛑 Aturant $modul..."
-			echo "@desinstal·lador $modul aturar" | "$DESTI_FINAL/system/jsbach_cli" | grep -v '^fnc_' | grep -v '^net\.'
+			echo "@desinstallador $modul aturar" | "$DESTI_FINAL/system/jsbach_cli" | grep -v '^fnc_' | grep -v '^net\.'
 		done
 	fi
 
@@ -328,6 +351,10 @@ fnc_desinstala() {
 	fi
 
 	echo
+	if systemctl cat NetworkManager.service >/dev/null 2>&1; then
+		echo "NetworkManager continua aturat. Per tornar-lo a fer servir:"
+		echo "   sudo systemctl enable --now NetworkManager NetworkManager-wait-online"
+	fi
 	echo "JSBach desinstal·lat. Si també vols esborrar les dades:"
 	echo "   sudo rm -r $DESTI_FINAL /var/lib/jsbach /var/log/jsbach"
 }
@@ -349,6 +376,14 @@ fnc_instala_servei() {
 	systemctl daemon-reload
 	systemctl enable jsbach_srv >/dev/null 2>&1
 	systemctl enable jsbach_arrencada >/dev/null 2>&1
+
+	# JSBach porta la xarxa: NetworkManager (Ubuntu Desktop) no ha d'arrencar amb l'equip,
+	# o es queda la WAN per DHCP i treu els ports del bridge. No s'atura ara (la instal·lació
+	# continua tenint xarxa): s'atura quan s'inicia la WAN o la LAN.
+	if systemctl cat NetworkManager.service >/dev/null 2>&1; then
+		systemctl disable NetworkManager NetworkManager-wait-online >/dev/null 2>&1
+		echo "✅ NetworkManager desactivat en arrencar (s'atura en iniciar la WAN o la LAN)"
+	fi
 	systemctl restart jsbach_srv
 	echo "✅ En arrencar l'equip s'iniciaran els mòduls que estiguen actius"
 

@@ -32,6 +32,16 @@ fnc_lan_iniciar() {
 		es_tags "$vlans_tag" || error "el port $interface té unes VLAN etiquetades no vàlides ('$vlans_tag')"
 	done < <(sqlite3 "$DIR_BD/$BD" "SELECT interface, vlan_untag, vlans_tag FROM bridge_ports;")
 
+	# Si la sessió SSH amb què s'administra l'equip passa per un port del bridge, es tallaria
+	if [[ "$1" != "forcar" ]]; then
+		local ssh_port
+		ssh_port="$(ifaces_ssh | grep -xF -f <(sqlite3 "$DIR_BD/$BD" "SELECT interface FROM bridge_ports;") | head -n 1)"
+		[[ -n "$ssh_port" ]] && error "hi ha una sessió SSH per $ssh_port, que és un port del bridge: iniciar la LAN la tallaria. Treu-lo de la LAN o, si n'estàs segur, des de la consola: lan iniciar forcar"
+	fi
+
+	# NetworkManager trauria els ports del bridge al cap d'uns segons
+	atura_networkmanager
+
 	###########################
 	###  Vlans
 	###########################
