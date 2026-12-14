@@ -49,6 +49,8 @@ fnc_actualitza_actius() { # <modul> <iniciar|aturar> <sortida>
 	mkdir -p "$DIR_DADES"
 	touch "$FITXER_ACTIUS"
 	grep -vx "$1" "$FITXER_ACTIUS" > "$FITXER_ACTIUS.tmp"
+	# En aturar la LAN també s'atura el TFTP (escolta a br0.1): tampoc s'ha d'iniciar en arrencar
+	[[ "$1" == "lan" && "$2" == "aturar" ]] && sed -i '/^tftp$/d' "$FITXER_ACTIUS.tmp"
 	[[ "$2" == "iniciar" ]] && echo "$1" >> "$FITXER_ACTIUS.tmp"
 	mv "$FITXER_ACTIUS.tmp" "$FITXER_ACTIUS"
 }
