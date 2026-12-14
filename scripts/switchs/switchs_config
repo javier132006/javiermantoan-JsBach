@@ -1,0 +1,769 @@
+#!/bin/bash
+
+######################################################################
+###  Format de la llista ($SW_LLISTA), una línia per switch:
+###
+###      nom|ip|cred|usuari|password|enable|tipus
+###
+###  cred = defecte  --> s'usen SW_USUARI, SW_PASSWORD i SW_ENABLE de switchs.conf
+###  cred = propies  --> s'usen usuari, password i enable de la línia
+###                      (usuari buit = el switch no demana usuari,
+###                       enable buit = no cal enable)
+###  tipus = tplink | cisco  (buit --> SW_TIPUS de switchs.conf)
+###  Les línies antigues «nom|ip» es tracten com a «defecte».
+###
+###  Com que hi pot haver contrasenyes, la llista té permisos 600.
+######################################################################
+
+# Tipus de switch que se saben gestionar
+SW_TIPUS_OK='^(tplink|cisco)$'
+
+# Caràcters permesos en usuari, password i enable
+SW_CRED_OK='^[A-Za-z0-9._@#%+!:,-]+$'
+
+######################################################################
+###  Funcions comunes
+######################################################################
+
+# Torna la IP d'un switch de la llista, o res si no hi és
+fnc_switchs_ip() {
+	[ -f "$SW_LLISTA" ] || return 0
+	awk -F'|' -v n="$1" '$1 == n { print $2; exit }' "$SW_LLISTA"
+}
+
+# Torna la línia sencera d'un switch de la llista, o res si no hi és
+fnc_switchs_linia() {
+	[ -f "$SW_LLISTA" ] || return 0
+	awk -F'|' -v n="$1" '$1 == n { print; exit }' "$SW_LLISTA"
+}
+
+# Posa a SW_USUARI, SW_PASSWORD i SW_ENABLE les credencials del switch $1
+# (si té credencials pròpies; si no, es queden les de switchs.conf)
+# i a SW_TIPUS el seu tipus (si no en té, es queda el de switchs.conf)
+fnc_switchs_credencials() {
+	local nom ip cred usuari password enable tipus
+	IFS='|' read -r nom ip cred usuari password enable tipus <<< "$(fnc_switchs_linia "$1")"
+	if [[ "$cred" == "propies" ]]; then
+		SW_USUARI=$usuari
+		SW_PASSWORD=$password
+		SW_ENABLE=$enable
+	fi
+	[[ "$tipus" =~ $SW_TIPUS_OK ]] && SW_TIPUS=$tipus
+}
+
+# Deixa la llista només llegible per l'amo (pot tenir contrasenyes)
+fnc_switchs_protegir_llista() {
+	chmod 600 "$SW_LLISTA" 2>/dev/null
+}
+
+# Reescriu la llista amb el que arriba per l'entrada estàndard.
+# (cat > en lloc de mv perquè el fitxer conservi l'amo i els permisos)
+fnc_switchs_reescriure_llista() {
+	local tmp="$SW_LLISTA.tmp"
+	cat > "$tmp"
+	cat "$tmp" > "$SW_LLISTA"
+	rm -f "$tmp"
+	fnc_switchs_protegir_llista
+}
+
+# IP (a.b.c.d) --> número
+fnc_switchs_ip_num() {
+	local a b c d
+	IFS=. read -r a b c d <<< "$1"
+	echo $(( (10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d ))
+}
+
+# Comprova que la IP $1 es pot fer servir per a un switch.
+# $2 (opcional) = nom del switch que s'està editant (no compta com a repetit)
+# Si no és vàlida, escriu el motiu i torna 1.
+fnc_switchs_validar_ip() {
+	local ip=$1 nom_actual=$2 o xarxa gw prefix ipn xn gwn masc trobada=""
+
+	if ! [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+		echo "Error: la IP ha de tenir el format 10.0.1.2"
+		return 1
+	fi
+	for o in ${ip//./ }; do
+		if (( 10#$o > 255 )); then
+			echo "Error: la IP $ip no és correcta, cada número ha de ser de 0 a 255"
+			return 1
+		fi
+	done
+
+	# Ha d'estar dins d'una de les xarxes LAN de la base de dades
+	ipn=$(fnc_switchs_ip_num "$ip")
+	while IFS='|' read -r xarxa gw; do
+		[ -z "$xarxa" ] && continue
+		prefix=${xarxa#*/}
+		[[ "$prefix" =~ ^[0-9]+$ ]] || continue
+		masc=$(( prefix == 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF ))
+		xn=$(fnc_switchs_ip_num "${xarxa%/*}")
+		if (( (ipn & masc) == (xn & masc) )); then
+			trobada=$xarxa
+			gwn=$(fnc_switchs_ip_num "${gw%/*}")
+			if (( ipn == gwn )); then
+				echo "Error: la IP $ip és la del gateway de la xarxa $xarxa, el switch ha de tenir-ne una altra"
+				return 1
+			fi
+			if (( ipn == (xn & masc) )); then
+				echo "Error: la IP $ip és l'adreça de la xarxa $xarxa, no es pot posar a un switch"
+				return 1
+			fi
+			if (( prefix < 31 && ipn == ((xn & masc) | (~masc & 0xFFFFFFFF)) )); then
+				echo "Error: la IP $ip és l'adreça de broadcast de la xarxa $xarxa, no es pot posar a un switch"
+				return 1
+			fi
+			break
+		fi
+	done <<< "$(sqlite3 -separator '|' "$DIR_BD/$BD" "SELECT ip_xarxa, ip_gateway FROM lan ORDER BY id;" 2>/dev/null)"
+
+	if [ -z "$trobada" ]; then
+		local xarxes
+		xarxes=$(sqlite3 "$DIR_BD/$BD" "SELECT ip_xarxa FROM lan ORDER BY id;" 2>/dev/null | paste -sd' ')
+		echo "Error: la IP $ip no és de cap xarxa LAN. Xarxes configurades: ${xarxes:-cap}"
+		return 1
+	fi
+
+	# No pot estar repetida (menys el mateix switch quan s'edita)
+	if [ -f "$SW_LLISTA" ] && awk -F'|' -v i="$ip" -v n="$nom_actual" '$2 == i && $1 != n { f = 1 } END { exit !f }' "$SW_LLISTA"; then
+		echo "Error: ja hi ha un switch amb la IP $ip"
+		return 1
+	fi
+}
+
+# Comprova un valor de credencial ($1 = nom del camp, $2 = valor)
+fnc_switchs_validar_cred() {
+	if ! [[ "$2" =~ $SW_CRED_OK ]]; then
+		echo "Error: $1 només pot tenir lletres, números i aquests símbols: . _ @ # % + ! : , -"
+		return 1
+	fi
+}
+
+# Avisa (sense aturar res) si el switch no respon al ping
+fnc_switchs_avis_ping() {
+	if ping -c 1 -W 1 "$1" >/dev/null 2>&1; then
+		echo "El switch respon al ping"
+	else
+		echo "Avís: el switch $1 no respon al ping. S'ha desat igualment; comprova la IP, el cable i que el switch estigui engegat."
+	fi
+}
+
+# Comprova que el switch $1 respon pel port de telnet (23).
+# Si no, escriu el motiu i torna 1 (així no es queda penjat esperant)
+fnc_switchs_comprovar_telnet() {
+	local ip=$1
+	if timeout 3 bash -c "echo > /dev/tcp/$ip/23" 2>/dev/null; then
+		return 0
+	fi
+	if ping -c 1 -W 2 "$ip" >/dev/null 2>&1; then
+		echo "Error: el switch $ip respon al ping però no al telnet (port 23). Activa el telnet al switch."
+	else
+		echo "Error: no es pot arribar al switch $ip (no respon al ping). Comprova el cable, que el switch tingui la IP $ip i que el PC tingui una IP de la mateixa xarxa."
+	fi
+	return 1
+}
+
+# Espera (com a màxim $2 segons) que el fitxer $1 existeixi i deixi de créixer
+fnc_switchs_esperar_fitxer() {
+	local fitxer=$1 max=$2 t=0 mida ant=-1
+	while (( t < max * 2 )); do
+		if [ -s "$fitxer" ]; then
+			mida=$(stat -c %s "$fitxer")
+			(( mida == ant )) && return 0
+			ant=$mida
+		fi
+		sleep 0.5
+		t=$((t + 1))
+	done
+	return 1
+}
+
+# Comprova que el servidor TFTP d'aquest PC està a punt per als switchs TP-Link
+fnc_switchs_comprovar_tftp() {
+	if ! systemctl is-active --quiet tftpd-hpa; then
+		echo "Error: el servidor TFTP (tftpd-hpa) no està en marxa. Engega'l amb: sudo systemctl start tftpd-hpa"
+		return 1
+	fi
+	if [ ! -d "$SW_TFTP_DIR" ]; then
+		echo "Error: no existeix la carpeta del TFTP $SW_TFTP_DIR"
+		return 1
+	fi
+	if ! ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$SW_TFTP_IP"; then
+		echo "Error: aquest PC no té la IP $SW_TFTP_IP, que és on el switch busca el servidor TFTP"
+		return 1
+	fi
+}
+
+# Obre una sessió telnet amb el switch $1 i hi envia les ordres que
+# (cada línia acaba en \r\n: sense el \r el TP-Link no rep l'Enter)
+# arriben per l'entrada estàndard. Escriu el que respon el switch.
+fnc_switchs_telnet() {
+	ip=$1
+	{
+		sleep "$SW_ESPERA"
+		if [ -n "$SW_USUARI" ]; then
+			echo "$SW_USUARI"
+			sleep "$SW_ESPERA"
+		fi
+		echo "$SW_PASSWORD"
+		sleep "$SW_ESPERA"
+		if [ -n "$SW_ENABLE" ]; then
+			echo "enable"
+			sleep "$SW_ESPERA"
+			echo "$SW_ENABLE"
+			sleep "$SW_ESPERA"
+		fi
+		# Cisco: que no pari la sortida per pàgines.
+		# (TP-Link: es fa a fnc_switchs_config_salvar_conf enviant línies buides)
+		if [[ "$SW_TIPUS" == "cisco" ]]; then
+			echo "terminal length 0"
+			sleep "$SW_ESPERA"
+		fi
+		while IFS= read -r linia; do
+			echo "$linia"
+			sleep 0.1
+		done
+		# Si s'espera un fitxer per TFTP, no es tanca la sessió fins que arriba
+		if [ -n "$SW_ESPERAR_FITXER" ]; then
+			fnc_switchs_esperar_fitxer "$SW_ESPERAR_FITXER" "$SW_ESPERA_TFTP"
+			sleep 1
+		else
+			sleep "$SW_ESPERA_FINAL"
+		fi
+		echo "exit"
+		sleep "$SW_ESPERA"
+	} | sed -u 's/$/\r/' | timeout 120 telnet "$ip" 2>&1 | tr -d '\r\b' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'
+}
+
+######################################################################
+###  Llegeix les credencials dels arguments
+###  $1 = defecte | propies [usuari password enable]  ("-" = buit)
+###  Deixa el resultat a CRED, CRED_USUARI, CRED_PASSWORD, CRED_ENABLE
+###  Si $2 = "editar", també accepta:
+###      mantenir             --> les credencials no canvien
+###      password "="         --> es manté la contrasenya actual
+######################################################################
+
+fnc_switchs_llegir_cred() {
+	CRED=$1
+	CRED_USUARI=""
+	CRED_PASSWORD=""
+	CRED_ENABLE=""
+	local editar=$2
+	shift 2
+
+	case "$CRED" in
+	""|defecte)
+		CRED=defecte
+		;;
+	mantenir)
+		if [[ "$editar" != "editar" ]]; then
+			echo "Error: les credencials han de ser defecte o propies"
+			return 1
+		fi
+		;;
+	propies)
+		if [ $# -lt 3 ]; then
+			echo "Error: amb credencials pròpies calen 3 valors: usuari password enable (posa - si està buit)"
+			return 1
+		fi
+		CRED_USUARI=$1
+		CRED_PASSWORD=$2
+		CRED_ENABLE=$3
+		[[ "$CRED_USUARI" == "-" ]] && CRED_USUARI=""
+		[[ "$CRED_ENABLE" == "-" ]] && CRED_ENABLE=""
+		if [[ "$CRED_PASSWORD" == "-" || -z "$CRED_PASSWORD" ]]; then
+			echo "Error: amb credencials pròpies la contrasenya és obligatòria"
+			return 1
+		fi
+		if [[ "$CRED_PASSWORD" == "=" && "$editar" != "editar" ]]; then
+			echo "Error: la contrasenya és obligatòria"
+			return 1
+		fi
+		if [ -n "$CRED_USUARI" ]; then
+			fnc_switchs_validar_cred "L'usuari" "$CRED_USUARI" || return 1
+		fi
+		if [[ "$CRED_PASSWORD" != "=" ]]; then
+			fnc_switchs_validar_cred "La contrasenya" "$CRED_PASSWORD" || return 1
+		fi
+		if [ -n "$CRED_ENABLE" ]; then
+			fnc_switchs_validar_cred "La contrasenya d'enable" "$CRED_ENABLE" || return 1
+		fi
+		;;
+	*)
+		echo "Error: les credencials han de ser defecte o propies"
+		return 1
+		;;
+	esac
+}
+
+######################################################################
+###  Configurar Guardar  (nou switch --> llista)
+###  guardar nom ip [tplink | cisco] [defecte | propies usuari password enable]
+######################################################################
+
+fnc_switchs_config_guardar() {
+	echo fnc_switchs_config_guardar
+
+	MSG="Error: calen almenys 2 arguments: nom ip [tplink | cisco] [defecte | propies usuari password enable]"
+
+	# Comprovem que hi hagi els arguments
+	if [ $# -lt 2 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+	ip=$2
+	shift 2
+
+	if ! [[ "$nom" =~ ^[A-Za-z0-9_-]+$ ]]; then
+		echo "Error: el nom només pot tenir lletres, números, _ i -"
+		exit 1
+	fi
+
+	touch "$SW_LLISTA"
+	if [ -n "$(fnc_switchs_linia "$nom")" ]; then
+		echo "Error: ja hi ha un switch amb el nom $nom"
+		exit 1
+	fi
+
+	tipus=$SW_TIPUS
+	if [[ "$1" =~ $SW_TIPUS_OK ]]; then
+		tipus=$1
+		shift
+	fi
+
+	fnc_switchs_validar_ip "$ip" || exit 1
+	fnc_switchs_llegir_cred "${1:-defecte}" nou "${@:2}" || exit 1
+
+	if [[ "$CRED" == "propies" ]]; then
+		echo "$nom|$ip|propies|$CRED_USUARI|$CRED_PASSWORD|$CRED_ENABLE|$tipus" >> "$SW_LLISTA"
+	else
+		echo "$nom|$ip|defecte||||$tipus" >> "$SW_LLISTA"
+	fi
+	fnc_switchs_protegir_llista
+
+	echo "Switch $nom ($ip) afegit a la llista (tipus: $tipus, credencials: $CRED)"
+	fnc_switchs_avis_ping "$ip"
+}
+
+######################################################################
+###  Configurar Editar  (canviar IP i/o credencials d'un switch)
+###  editar nom ip [tplink | cisco] [mantenir | defecte | propies usuari password enable]
+###  (si no es diu el tipus, es manté el que tenia)
+###  (password "=" --> es manté la contrasenya actual)
+######################################################################
+
+fnc_switchs_config_editar() {
+	echo fnc_switchs_config_editar
+
+	MSG="Error: calen almenys 2 arguments: nom ip [tplink | cisco] [mantenir | defecte | propies usuari password enable]"
+
+	if [ $# -lt 2 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+	ip=$2
+	shift 2
+
+	linia=$(fnc_switchs_linia "$nom")
+	if [ -z "$linia" ]; then
+		echo "Error: el switch $nom no és a la llista"
+		exit 1
+	fi
+	IFS='|' read -r _ ip_ant cred_ant usuari_ant password_ant enable_ant tipus_ant <<< "$linia"
+	[[ "$cred_ant" == "propies" ]] || cred_ant=defecte
+	[[ "$tipus_ant" =~ $SW_TIPUS_OK ]] || tipus_ant=$SW_TIPUS
+
+	tipus=$tipus_ant
+	if [[ "$1" =~ $SW_TIPUS_OK ]]; then
+		tipus=$1
+		shift
+	fi
+
+	fnc_switchs_validar_ip "$ip" "$nom" || exit 1
+	fnc_switchs_llegir_cred "${1:-mantenir}" editar "${@:2}" || exit 1
+
+	case "$CRED" in
+	mantenir)
+		CRED=$cred_ant
+		CRED_USUARI=$usuari_ant
+		CRED_PASSWORD=$password_ant
+		CRED_ENABLE=$enable_ant
+		;;
+	propies)
+		if [[ "$CRED_PASSWORD" == "=" ]]; then
+			if [[ "$cred_ant" != "propies" || -z "$password_ant" ]]; then
+				echo "Error: el switch no tenia contrasenya pròpia, l'has d'escriure"
+				exit 1
+			fi
+			CRED_PASSWORD=$password_ant
+		fi
+		;;
+	esac
+
+	if [[ "$CRED" == "propies" ]]; then
+		nova="$nom|$ip|propies|$CRED_USUARI|$CRED_PASSWORD|$CRED_ENABLE|$tipus"
+	else
+		nova="$nom|$ip|defecte||||$tipus"
+	fi
+
+	awk -F'|' -v n="$nom" -v l="$nova" '$1 == n { print l; next } { print }' "$SW_LLISTA" | fnc_switchs_reescriure_llista
+
+	if [[ "$ip" != "$ip_ant" ]]; then
+		echo "Switch $nom: IP canviada de $ip_ant a $ip (tipus: $tipus, credencials: $CRED)"
+	else
+		echo "Switch $nom ($ip) actualitzat (tipus: $tipus, credencials: $CRED)"
+	fi
+	fnc_switchs_avis_ping "$ip"
+}
+
+######################################################################
+###  Configurar Esborrar  (eliminar switch --> llista)
+######################################################################
+
+fnc_switchs_config_esborrar() {
+	echo fnc_switchs_config_esborrar
+
+	MSG="Error, un argument: nom"
+
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+
+	if [ -z "$(fnc_switchs_linia "$nom")" ]; then
+		echo "Error: el switch $nom no és a la llista"
+		exit 1
+	fi
+
+	awk -F'|' -v n="$nom" '$1 != n' "$SW_LLISTA" | fnc_switchs_reescriure_llista
+	echo "Switch $nom eliminat de la llista"
+}
+
+######################################################################
+###  Configurar Salvar conf  (mostrar run switch)
+###  Llegeix el running-config i el desa a $SW_DIR_CONFS/nom.conf
+######################################################################
+
+fnc_switchs_config_salvar_conf() {
+	echo fnc_switchs_config_salvar_conf
+
+	MSG="Error, un argument: nom"
+
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+	ip=$(fnc_switchs_ip "$nom")
+
+	if [ -z "$ip" ]; then
+		echo "Error: el switch $nom no és a la llista"
+		exit 1
+	fi
+
+	fnc_switchs_comprovar_telnet "$ip" || exit 1
+	fnc_switchs_credencials "$nom"
+	mkdir -p "$SW_DIR_CONFS"
+
+	if [[ "$SW_TIPUS" == "tplink" ]]; then
+		fnc_switchs_salvar_conf_tftp
+		return
+	fi
+
+	# Cisco: es llegeix el running-config per telnet
+	# (des de la línia després de «Current configuration» fins a «end»)
+	conf=$(echo "show running-config" | fnc_switchs_telnet "$ip" | sed -E 's/ ?-+ ?More ?-+ ?//' | awk '
+		/show running-config/ { c = 1; next }
+		!c { next }
+		!p && /^Current configuration/ { p = 1; next }
+		!p { next }
+		/^[^ !#]+[#>]$/ { exit }
+		{ print }
+		/^end$/ { exit }
+	')
+
+	if [ -z "$conf" ]; then
+		echo "Error: no s'ha pogut llegir la configuració del switch $nom ($ip)"
+		exit 1
+	fi
+
+	echo "$conf" > "$SW_DIR_CONFS/$nom.conf"
+	echo "Configuració de $nom ($ip) desada a $SW_DIR_CONFS/$nom.conf"
+	echo ""
+	echo "$conf"
+}
+
+######################################################################
+###  Salvar conf per TFTP (TP-Link)
+###  El switch envia el seu startup-config al servidor TFTP d'aquest PC:
+###      copy startup-config tftp ip-address <SW_TFTP_IP> filename <nom>.conf
+###  i després es copia de $SW_TFTP_DIR a $SW_DIR_CONFS
+###  (fa servir $nom i $ip de fnc_switchs_config_salvar_conf)
+######################################################################
+
+fnc_switchs_salvar_conf_tftp() {
+	fnc_switchs_comprovar_tftp || exit 1
+
+	fitxer_tftp="$SW_TFTP_DIR/$nom.conf"
+	# S'esborra el que hi hagués, així el TFTP el crea de nou (--create)
+	# i sabem segur que el que hi ha després és el que acaba d'enviar el switch
+	rm -f "$fitxer_tftp"
+
+	ordre="copy startup-config tftp ip-address $SW_TFTP_IP filename $nom.conf"
+	resposta=$(echo "$ordre" | SW_ESPERAR_FITXER="$fitxer_tftp" fnc_switchs_telnet "$ip")
+
+	if [ ! -s "$fitxer_tftp" ]; then
+		echo "Error: el switch $nom ($ip) no ha enviat la configuració per TFTP"
+		echo ""
+		echo "Resposta del switch:"
+		echo "$resposta"
+		exit 1
+	fi
+
+	# Es treuen els \r i els bytes nuls (el TP-Link n'afegeix un al final)
+	# i es desa a la carpeta de configuracions
+	tr -d '\r\000' < "$fitxer_tftp" | sed '${/^$/d}' > "$SW_DIR_CONFS/$nom.conf"
+	chmod 644 "$SW_DIR_CONFS/$nom.conf"
+
+	echo "Configuració de $nom ($ip) rebuda per TFTP ($(wc -l < "$SW_DIR_CONFS/$nom.conf") línies)"
+	echo "Desada a $SW_DIR_CONFS/$nom.conf (i a $fitxer_tftp)"
+	echo ""
+	cat "$SW_DIR_CONFS/$nom.conf"
+}
+
+######################################################################
+###  Enviar conf per TFTP (TP-Link)
+###  Es posa la configuració desada al servidor TFTP i el switch la baixa
+###  com a startup-config:
+###      copy tftp startup-config ip-address <SW_TFTP_IP> filename <nom>.conf
+###  (fa servir $nom, $ip i $fitxer de fnc_switchs_config_enviar_conf)
+###  Atenció: el startup-config s'aplica quan el switch es reinicia.
+######################################################################
+
+fnc_switchs_enviar_conf_tftp() {
+	fnc_switchs_comprovar_tftp || exit 1
+
+	fitxer_tftp="$SW_TFTP_DIR/$nom.conf"
+	# El tftpd-hpa només serveix fitxers que tothom pot llegir
+	cp "$fitxer" "$fitxer_tftp"
+	chmod 644 "$fitxer_tftp"
+
+	ordre="copy tftp startup-config ip-address $SW_TFTP_IP filename $nom.conf"
+	resposta=$(echo "$ordre" | SW_ESPERA_FINAL="$SW_ESPERA_TFTP" fnc_switchs_telnet "$ip")
+
+	# Resposta del switch des de l'ordre de còpia
+	copia=$(awk -v o="$ordre" 'index($0, o) { d = 1; next } d' <<< "$resposta")
+
+	if grep -qiE 'error|fail|invalid|bad command|timeout|time out|not found|denied' <<< "$copia"; then
+		echo "Error: el switch $nom ($ip) no ha pogut carregar la configuració per TFTP"
+	elif [ -z "$(tr -d '[:space:]' <<< "$copia")" ]; then
+		echo "Avís: el switch $nom ($ip) no ha respost res a la còpia. Mira la resposta de sota."
+	else
+		echo "Configuració enviada per TFTP a $nom ($ip) com a startup-config"
+		echo "Perquè s'apliqui, cal reiniciar el switch."
+	fi
+	echo ""
+	echo "Resposta del switch:"
+	echo "$resposta"
+}
+
+######################################################################
+###  Configurar Enviar conf  (enviar startup conf --> switch)
+###  Aplica la configuració desada i la grava com a startup-config
+######################################################################
+
+fnc_switchs_config_enviar_conf() {
+	echo fnc_switchs_config_enviar_conf
+
+	MSG="Error, un argument: nom"
+
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+	ip=$(fnc_switchs_ip "$nom")
+	fitxer="$SW_DIR_CONFS/$nom.conf"
+
+	if [ -z "$ip" ]; then
+		echo "Error: el switch $nom no és a la llista"
+		exit 1
+	fi
+	if [ ! -f "$fitxer" ]; then
+		echo "Error: no hi ha cap configuració desada de $nom. Primer fes salvar_conf."
+		exit 1
+	fi
+
+	fnc_switchs_comprovar_telnet "$ip" || exit 1
+	fnc_switchs_credencials "$nom"
+
+	if [[ "$SW_TIPUS" == "tplink" ]]; then
+		fnc_switchs_enviar_conf_tftp
+		return
+	fi
+
+	# Cisco: s'envia la configuració per telnet línia a línia
+	# Es treuen les línies buides, els comentaris («!...»), els separadors («#») i «end»
+	ordre_conf="configure terminal"
+	ordre_desar="write memory"
+
+	resposta=$({
+		echo "$ordre_conf"
+		grep -vE '^[[:space:]]*(!.*|#|end)?[[:space:]]*$' "$fitxer"
+		echo "end"
+		echo "$ordre_desar"
+	} | fnc_switchs_telnet "$ip")
+
+	# Resposta del switch després de l'ordre de desar
+	desat=$(awk -v o="$ordre_desar" 'index($0, o) { d = 1 } d' <<< "$resposta")
+
+	confirmat=""
+	if [[ "$SW_TIPUS" == "cisco" ]]; then
+		[[ "$desat" == *"[OK]"* ]] && confirmat=1
+	else
+		if grep -qiE 'ok|success' <<< "$desat" && ! grep -qiE 'error|fail|invalid|bad command' <<< "$desat"; then
+			confirmat=1
+		fi
+	fi
+
+	if [[ -n "$confirmat" ]]; then
+		echo "Configuració enviada a $nom ($ip) i desada com a startup-config"
+	else
+		echo "Error: el switch $nom ($ip) no ha confirmat que hagi desat la configuració"
+	fi
+	echo ""
+	echo "$resposta"
+}
+
+######################################################################
+###  Configurar Mostrar
+###  Una línia per switch: nom|ip|data|cred|usuari|tipus
+###  (data de la configuració desada o «cap»; mai es mostren contrasenyes)
+######################################################################
+
+fnc_switchs_config_mostrar() {
+	echo fnc_switchs_config_mostrar
+
+	[ -f "$SW_LLISTA" ] || return 0
+
+	while IFS='|' read -r nom ip cred usuari _ _ tipus; do
+		[ -z "$nom" ] && continue
+		if [ -f "$SW_DIR_CONFS/$nom.conf" ]; then
+			data=$(date -r "$SW_DIR_CONFS/$nom.conf" '+%d/%m/%Y %H:%M')
+		else
+			data="cap"
+		fi
+		[[ "$cred" == "propies" ]] || { cred=defecte; usuari=""; }
+		[[ "$tipus" =~ $SW_TIPUS_OK ]] || tipus=$SW_TIPUS
+		echo "$nom|$ip|$data|$cred|$usuari|$tipus"
+	done < "$SW_LLISTA"
+}
+
+######################################################################
+###  Configurar Descarregar
+###  Escriu la configuració desada del switch (per baixar-la des de la web)
+######################################################################
+
+fnc_switchs_config_descarregar() {
+	echo fnc_switchs_config_descarregar
+
+	if [ $# -lt 1 ]; then
+		echo "Error, un argument: nom"
+		exit 1
+	fi
+
+	nom=$1
+	fitxer="$SW_DIR_CONFS/$nom.conf"
+
+	if [ -z "$(fnc_switchs_linia "$nom")" ]; then
+		echo "Error: el switch $nom no és a la llista"
+		exit 1
+	fi
+	if [ ! -s "$fitxer" ]; then
+		echo "Error: no hi ha cap configuració desada de $nom. Primer fes Salvar conf o Carregar."
+		exit 1
+	fi
+
+	cat "$fitxer"
+}
+
+######################################################################
+###  Configurar Carregar
+###  carregar nom dades_en_base64
+###  Desa un fitxer de configuració (pujat des de la web) com a
+###  configuració desada del switch. Després es pot fer Enviar conf.
+######################################################################
+
+# Mida màxima del fitxer que es pot carregar (bytes)
+SW_MIDA_MAX=524288
+
+fnc_switchs_config_carregar() {
+	echo fnc_switchs_config_carregar
+
+	if [ $# -lt 2 ]; then
+		echo "Error: calen 2 arguments: nom dades_en_base64"
+		exit 1
+	fi
+
+	nom=$1
+	dades=$2
+
+	if [ -z "$(fnc_switchs_linia "$nom")" ]; then
+		echo "Error: el switch $nom no és a la llista"
+		exit 1
+	fi
+	if ! [[ "$dades" =~ ^[A-Za-z0-9+/=]+$ ]]; then
+		echo "Error: les dades del fitxer no són correctes"
+		exit 1
+	fi
+
+	mkdir -p "$SW_DIR_CONFS"
+	tmp=$(mktemp "$SW_DIR_CONFS/.carregar.XXXXXX")
+
+	if ! base64 -d <<< "$dades" > "$tmp" 2>/dev/null; then
+		rm -f "$tmp"
+		echo "Error: no s'ha pogut llegir el fitxer"
+		exit 1
+	fi
+
+	# Treiem els \r (fitxers editats a Windows) i els bytes nuls
+	# (els fitxers que envia el TP-Link per TFTP en porten un al final)
+	tr -d '\r\000' < "$tmp" > "$tmp.net" && mv "$tmp.net" "$tmp"
+
+	mida=$(stat -c %s "$tmp")
+	if (( mida == 0 )); then
+		rm -f "$tmp"
+		echo "Error: el fitxer està buit"
+		exit 1
+	fi
+	if (( mida > SW_MIDA_MAX )); then
+		rm -f "$tmp"
+		echo "Error: el fitxer és massa gran (màxim $((SW_MIDA_MAX / 1024)) KB)"
+		exit 1
+	fi
+	# Ha de ser text: cap caràcter de control (menys tabulador)
+	if LC_ALL=C grep -qP '[\x00-\x08\x0b-\x1f\x7f]' "$tmp"; then
+		rm -f "$tmp"
+		echo "Error: el fitxer no és un fitxer de text de configuració"
+		exit 1
+	fi
+
+	chmod 644 "$tmp"
+	mv "$tmp" "$SW_DIR_CONFS/$nom.conf"
+
+	linies=$(wc -l < "$SW_DIR_CONFS/$nom.conf")
+	echo "Configuració carregada per a $nom ($linies línies), desada a $SW_DIR_CONFS/$nom.conf"
+	if ! grep -qx 'end' "$SW_DIR_CONFS/$nom.conf"; then
+		echo "Avís: el fitxer no acaba amb «end». Comprova que sigui una configuració del switch abans de fer Enviar conf."
+	fi
+	echo "Per aplicar-la al switch, fes Enviar conf."
+}

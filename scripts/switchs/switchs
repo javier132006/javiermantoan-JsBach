@@ -1,0 +1,101 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../utils/variables.conf"
+
+######################################################################
+###  Configurar
+######################################################################
+
+fnc_switchs_configurar() {
+	echo fnc_switchs_configurar
+	MSG="Error: opcio desconeguda falta [ guardar | editar | esborrar | salvar_conf | enviar_conf | descarregar | carregar | mostrar ]"
+
+	# Comprovem que hi hagi almenys un argument
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	OPCIO_1=$1
+	shift
+
+	case "$OPCIO_1" in
+	guardar)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_guardar $@
+		;;
+	editar)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_editar $@
+		;;
+	esborrar)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_esborrar $@
+		;;
+	salvar_conf)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_salvar_conf $@
+		;;
+	enviar_conf)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_enviar_conf $@
+		;;
+	descarregar)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_descarregar $@
+		;;
+	carregar)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_carregar $@
+		;;
+	mostrar)
+		source "$DIR_SWITCHS/switchs_config"
+		fnc_switchs_config_mostrar $@
+		;;
+	*)
+		echo "$MSG"
+		;;
+	esac
+}
+
+######################################################################
+###  MAIN
+######################################################################
+
+source "$DIR_BD/lan_bd"
+fnc_lan_inici_bd
+
+source "$DIR_SWITCHS/switchs.conf"
+
+MSG="Error: opcio desconeguda falta [ iniciar | aturar | configurar | estat ]"
+
+# Comprovem que hi hagi almenys un argument
+if [ $# -lt 1 ]; then
+	echo "$MSG"
+	exit 1
+fi
+
+OPCIO_1=$1
+shift
+
+case "$OPCIO_1" in
+iniciar)
+	source "$DIR_SWITCHS/switchs_iniciar_aturar"
+	fnc_switchs_iniciar $@
+	;;
+aturar)
+	source "$DIR_SWITCHS/switchs_iniciar_aturar"
+	fnc_switchs_aturar $@
+	;;
+configurar)
+	fnc_switchs_configurar $@
+	;;
+estat)
+	source "$DIR_SWITCHS/switchs_estat"
+	fnc_switchs_estat $@
+	;;
+*)
+	echo "$MSG"
+	;;
+esac

@@ -15,7 +15,7 @@ sudo ./install/install_jsb
 El instalador necesita Internet y hace todo:
 
 1. Copia el proyecto a `/usr/local/JSBach`.
-2. Instala las dependencias con `apt`: `socat`, `sqlite3`, `apache2`, `apache2-utils`, `netcat-openbsd`, `dhcpcd-base`, `iptables`, `expect`, `openssh-client`, `snmp` y `dnsmasq-base`.
+2. Instala las dependencias con `apt`: `socat`, `sqlite3`, `apache2`, `apache2-utils`, `netcat-openbsd`, `dhcpcd-base`, `iptables`, `tftpd-hpa` y `telnet`. También deja `tftpd-hpa` escuchando en `10.0.1.1` con la carpeta `/srv/tftp`.
 3. Crea la base de datos y la configuración **a partir del PC donde se ejecuta**:
    - la WAN es la interfaz que tiene salida a Internet (DHCP);
    - las demás tarjetas Ethernet se añaden al bridge como puertos de la VLAN 1;
@@ -49,8 +49,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 | `wan` | Conexión a Internet por DHCP o con IP fija. Al iniciarla, JSBach toma el control de la red en lugar de NetworkManager. |
 | `lan` | Red interna sobre el bridge `br0`: VLAN (red y puerta de enlace) y puertos físicos con VLAN sin etiqueta y etiquetadas. |
 | `enrutar` | Reenvío de paquetes IPv4 y NAT (`MASQUERADE`) para que la LAN salga a Internet por la WAN. |
-| `switch` | Switchs TP-Link (Omada) por SNMPv3: estado, VLAN y puertos. Envía al switch las VLAN del router, guarda su configuración (por SSH) y hace copias en JSBach. |
-| `tftp` | Servidor TFTP con **dnsmasq** (solo TFTP, sin DNS ni DHCP) en la VLAN 1, para que los switches se descarguen su configuración al restaurarlos. |
+| `switchs` | Switchs TP-Link (y Cisco) por telnet: lista de switchs, y guardar, descargar, cargar y enviar su configuración por TFTP. |
 | `copies` | Copias de seguridad de la base de datos y la configuración WAN. |
 | `model` | Plantilla. `scripts/scr_nova_funcio <nombre>` la copia para crear un módulo nuevo. |
 
@@ -60,7 +59,7 @@ Hecha con [Tabler](https://tabler.io) (iconos de Tabler Icons y gráficas con uP
 
 - **Panel:** CPU, memoria, disco, temperatura y tiempo encendido del router; mapa de la red (Internet, WAN, router, LAN, VLAN y puertos) y tráfico en tiempo real de la WAN y la LAN.
 - **WAN, LAN y Enrutar:** iniciar, detener y configurar cada módulo.
-- **Switchs:** lista de switchs con su estado; en cada uno, qué VLAN lleva cada puerto, enviar la configuración, guardarla en el switch y copias.
+- **Switchs:** lista con su estado; salvar la configuración de un switch en JSBach, enviarla, descargarla y cargar un fichero.
 - **Copias:** crear, descargar y restaurar copias de seguridad.
 - **Registro:** quién ejecutó cada orden, cuándo y con qué resultado.
 
@@ -74,11 +73,10 @@ wan configurar guardar dhcp enp6s0
 lan configurar vlan guardar 10 Invitados 10.0.10.0/24 10.0.10.1/24
 lan configurar bridge guardar enp1s0f1 10 0
 enrutar iniciar
-switch llistar
-switch estat sw-aula1
-switch configurar port sw-aula1 49155 1/0/3 10 0
-switch enviar sw-aula1
-switch salvar sw-aula1
+switchs estat
+switchs configurar guardar sw-aula1 10.0.1.2 tplink propies admin CLAVE CLAVE
+switchs configurar salvar_conf sw-aula1
+switchs configurar enviar_conf sw-aula1
 copies llistar
 registre 20
 ```
@@ -94,31 +92,25 @@ registre 20
 
 ## Switchs
 
-Pensado para el switch **TP-Link SG2210MP (Omada)** y otros TP-Link Omada/JetStream con la MIB de VLAN de TP-Link (`TPLINK-DOT1Q-VLAN-MIB`). JSBach comprueba al consultarlo que el switch es compatible.
+Módulo `switchs` (`scripts/switchs`). Los switchs se guardan en `scripts/switchs/llista`, una línea por switch (`nombre|ip|cred|usuario|contraseña|enable|tipo`). Ese fichero tiene permisos 600 y no se sube al repositorio porque lleva contraseñas. Los valores por defecto (usuario, contraseña, IP del servidor TFTP, carpeta de configuraciones) están en `scripts/switchs/switchs.conf`.
 
-En el switch hay que:
+En el switch hay que activar **telnet** y tener un usuario administrador. La IP del switch tiene que ser de una red de la LAN (normalmente `10.0.1.2`, en la VLAN 1).
 
-1. Dejarlo en **modo independiente (Standalone)**. Si lo adopta un controlador Omada, el controlador puede deshacer los cambios.
-2. Activar **SNMP** y crear un usuario **SNMPv3** con permiso de lectura y escritura (Maintenance → SNMP).
-3. Para el botón **Guardar en el switch**: activar **SSH** y usar un usuario administrador. JSBach entra por SSH y ejecuta `copy running-config startup-config`, porque TP-Link no permite guardar por SNMP.
+- **Salvar conf**: el switch TP-Link envía su configuración al servidor TFTP del router (`copy startup-config tftp ip-address 10.0.1.1 filename <nombre>.conf`) y JSBach la guarda en `scripts/switchs/confs/<nombre>.conf`. En un Cisco se lee el `running-config` por telnet.
+- **Enviar conf**: el switch descarga la configuración guardada (`copy tftp startup-config ...`). Hay que reiniciarlo para que se aplique.
+- **Descargar** y **Cargar**: bajar la configuración guardada o subir un fichero como configuración de un switch.
 
-- **Enviar configuración** crea las VLAN del router que falten (nombre de 16 caracteres como máximo) y configura los puertos elegidos: acceso a una VLAN, o troncal con VLAN sin etiqueta y etiquetadas. Los puertos gestionados salen de las VLAN que no les tocan; el resto no se tocan.
-- **Guardar en el switch** guarda la configuración en marcha como configuración de arranque (por SSH).
-- **Copia en JSBach** guarda la **configuración completa** del switch (`show running-config` por SSH) en `/var/lib/jsbach/switchs/<switch>/` (las 10 últimas; solo las lee root). Sin usuario SSH solo puede guardar un resumen de VLAN y puertos por SNMP.
-- **Restaurar / importar**: el switch se descarga una copia por TFTP desde JSBach con `copy tftp startup-config ip-address 10.0.1.1 filename ...` y queda como configuración de arranque. Sirve para el mismo switch o para uno nuevo que sustituya a otro. Antes se hace una copia de cómo estaba, y después la web ofrece **Reiniciar el switch** para aplicarla.
-
-### Servidor TFTP (dnsmasq)
-
-El TFTP de dnsmasq es de **solo lectura** (los switches pueden descargar, no subir), por eso las copias se hacen por SSH y dnsmasq se usa para restaurarlas. Escucha solo en la VLAN 1 (`br0.1`, `10.0.1.1`), así que necesita la LAN en marcha, y se detiene al detener la LAN. La carpeta que sirve (`/var/lib/jsbach/tftp`) está vacía salvo durante una restauración, cuando contiene solo la copia que se está importando, con un nombre aleatorio. Si el servidor está parado, JSBach lo enciende solo durante la importación.
+El servidor TFTP es `tftpd-hpa` (`/etc/default/tftpd-hpa`: `10.0.1.1:69`, `/srv/tftp`, opciones `--secure --create`). Si arranca el equipo y la LAN aún no tiene la IP `10.0.1.1`, el servicio falla: inicia la LAN y ejecuta `sudo systemctl restart tftpd-hpa`.
 
 ```
-tftp iniciar | aturar | estat
-switch copia sw-aula1
-switch restaurar sw-nuevo sw-aula1 sw-aula1_20261214-094518.cfg
-switch reiniciar sw-nuevo
+switchs estat
+switchs configurar guardar sw-aula1 10.0.1.2 tplink
+switchs configurar editar sw-aula1 10.0.1.3
+switchs configurar salvar_conf sw-aula1
+switchs configurar enviar_conf sw-aula1
+switchs configurar mostrar
+switchs configurar esborrar sw-aula1
 ```
-
-La columna del PVID cambia según el firmware de TP-Link; JSBach la detecta sola.
 
 ## Dónde se guarda cada cosa
 
@@ -127,10 +119,9 @@ La columna del PVID cambia según el firmware de TP-Link; JSBach la detecta sola
 | Programa | `/usr/local/JSBach` |
 | Base de datos y configuración WAN | `scripts/bd/jsbach.db`, `scripts/wan/wan.conf` (no se suben al repositorio) |
 | Copias de seguridad | `/var/lib/jsbach/copies` |
-| Contraseñas SNMPv3 y SSH de los switchs (solo root) | `/var/lib/jsbach/snmp` |
-| Copias de la configuración de los switchs | `/var/lib/jsbach/switchs` |
-| Carpeta del servidor TFTP (vacía salvo al restaurar) | `/var/lib/jsbach/tftp` |
-| Registro de transferencias TFTP | `/var/log/jsbach/tftp.log` |
+| Lista de switchs (con contraseñas, solo root) | `scripts/switchs/llista` (no se sube al repositorio) |
+| Configuraciones de los switchs | `scripts/switchs/confs` (no se suben al repositorio) |
+| Carpeta del servidor TFTP | `/srv/tftp` |
 | Módulos que se inician al arrancar | `/var/lib/jsbach/moduls_actius` |
 | Registro de órdenes | `/var/log/jsbach/ordres.log` |
 | Usuarios de la web | `/etc/apache2/jsbach.htpasswd` |

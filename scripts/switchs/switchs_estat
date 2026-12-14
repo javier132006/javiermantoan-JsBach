@@ -1,0 +1,20 @@
+#!/bin/bash
+
+######################################################################
+###  Estat
+###  Una línia per switch: nom|ip|actiu  o  nom|ip|desactivat
+######################################################################
+fnc_switchs_estat() {
+	echo fnc_switchs_estat
+
+	[ -f "$SW_LLISTA" ] || return 0
+
+	while IFS='|' read -r nom ip _; do
+		[ -z "$nom" ] && continue
+		if ping -c 1 -W 1 "$ip" >/dev/null 2>&1; then
+			echo "$nom|$ip|actiu"
+		else
+			echo "$nom|$ip|desactivat"
+		fi
+	done < "$SW_LLISTA"
+}

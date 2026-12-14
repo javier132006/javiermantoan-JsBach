@@ -3,7 +3,7 @@
 source /usr/local/JSBach/scripts/utils/variables.conf
 
 
-MSG="[ wan  enrutar  lan  switch  tftp  copies  registre  arrencada ]" #nou_comand
+MSG="[ wan  enrutar  lan  switchs  copies  registre  arrencada ]" #nou_comand
 MSG_ERROR="Error: opcio desconeguda falta $MSG"
 
 ######################################################################
@@ -12,19 +12,20 @@ MSG_ERROR="Error: opcio desconeguda falta $MSG"
 
 # Ordres que canvien alguna cosa (les de consulta no es registren)
 fnc_es_canvi() {
-	[[ "$1" =~ ^(wan|lan|enrutar|tftp)\ +(iniciar|aturar)( |$) ]] && return 0
+	[[ "$1" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar)( |$) ]] && return 0
 	[[ "$1" =~ ^(wan|lan|enrutar)\ +configurar\ .*(guardar|modificar|esborrar) ]] && return 0
 	[[ "$1" =~ ^copies\ +(crear|restaurar)( |$) ]] && return 0
-	[[ "$1" =~ ^switch\ +configurar\ +(guardar|modificar|esborrar|port)( |$) ]] && return 0
-	[[ "$1" =~ ^switch\ +(enviar|salvar|copia|restaurar|reiniciar)( |$) ]] && return 0
+	[[ "$1" =~ ^switchs\ +configurar\ +(guardar|editar|esborrar|salvar_conf|enviar_conf|carregar)( |$) ]] && return 0
 	return 1
 }
 
 # Amaga les contrasenyes abans d'apuntar una ordre al registre
-# (switch configurar guardar|modificar nom ip usuari nivell auth_proto AUTH_PASS priv_proto PRIV_PASS ssh_usuari SSH_PASS)
+# (switchs configurar guardar|editar nom ip [tipus] propies usuari PASSWORD ENABLE)
 fnc_amaga_secrets() {
-	if [[ "$1" =~ ^switch\ +configurar\ +(guardar|modificar)( |$) ]]; then
-		echo "$1" | awk '{ if (NF >= 9) $9 = "***"; if (NF >= 11) $11 = "***"; if (NF >= 13) $13 = "***"; print }'
+	if [[ "$1" =~ ^switchs\ +configurar\ +(guardar|editar)\ .*\ propies\  ]]; then
+		echo "$1" | awk '{ for (i = 1; i <= NF; i++) if ($i == "propies") { if (i + 2 <= NF) $(i + 2) = "***"; if (i + 3 <= NF) $(i + 3) = "***"; break } print }'
+	elif [[ "$1" =~ ^switchs\ +configurar\ +carregar\  ]]; then
+		echo "$1" | awk '{ print $1, $2, $3, $4, "<fitxer>" }'
 	else
 		echo "$1"
 	fi
@@ -49,8 +50,6 @@ fnc_actualitza_actius() { # <modul> <iniciar|aturar> <sortida>
 	mkdir -p "$DIR_DADES"
 	touch "$FITXER_ACTIUS"
 	grep -vx "$1" "$FITXER_ACTIUS" > "$FITXER_ACTIUS.tmp"
-	# En aturar la LAN també s'atura el TFTP (escolta a br0.1): tampoc s'ha d'iniciar en arrencar
-	[[ "$1" == "lan" && "$2" == "aturar" ]] && sed -i '/^tftp$/d' "$FITXER_ACTIUS.tmp"
 	[[ "$2" == "iniciar" ]] && echo "$1" >> "$FITXER_ACTIUS.tmp"
 	mv "$FITXER_ACTIUS.tmp" "$FITXER_ACTIUS"
 }
@@ -77,7 +76,7 @@ if [[ -n $ordre ]]; then
 
 	# Còpia de seguretat automàtica abans de canviar la configuració
 	if [[ "$ordre_neta" =~ ^(wan|lan)\ +configurar\ .*(guardar|modificar|esborrar) ]] ||
-		[[ "$ordre_neta" =~ ^switch\ +configurar\ +(guardar|modificar|esborrar|port)( |$) ]]; then
+		[[ "$ordre_neta" =~ ^switchs\ +configurar\ +(guardar|editar|esborrar)( |$) ]]; then
 		"$DIR_COPIES/copies" crear >/dev/null 2>&1
 	fi
 
@@ -101,11 +100,8 @@ if [[ -n $ordre ]]; then
 	"copies")
 		"$DIR_COPIES/copies" $Arguments
 		;;
-	"switch")
-		"$DIR_SWITCH/switch" $Arguments
-		;;
-	"tftp")
-		"$DIR_TFTP/tftp" $Arguments
+	"switchs")
+		"$DIR_SWITCHS/switchs" $Arguments
 		;;
 	"registre")
 		# registre [n]: últimes n ordres registrades (per defecte 100)
@@ -132,7 +128,7 @@ if [[ -n $ordre ]]; then
 
 	if fnc_es_canvi "$ordre_neta"; then
 		fnc_registre "$Usuari" "$(fnc_amaga_secrets "$ordre_neta")" "$Sortida"
-		if [[ "$ordre_neta" =~ ^(wan|lan|enrutar|tftp)\ +(iniciar|aturar) ]]; then
+		if [[ "$ordre_neta" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar) ]]; then
 			fnc_actualitza_actius "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$Sortida"
 		fi
 	fi

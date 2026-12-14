@@ -64,11 +64,6 @@ fnc_lan_aturar() {
 
 	[[ -e /sys/class/net/br0 ]] || error "la LAN ja està aturada (br0 no existeix)"
 
-	# El servidor TFTP escolta a br0.1: s'atura amb la LAN
-	if "$DIR_TFTP/tftp" estat 2>/dev/null | head -n1 | grep -qx "$ACTIVAT"; then
-		"$DIR_TFTP/tftp" aturar >/dev/null 2>&1 && echo "Servidor TFTP aturat (escoltava a la LAN)"
-	fi
-
 	###########################
 	###  Vlans
 	###########################

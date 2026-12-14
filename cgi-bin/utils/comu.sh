@@ -258,7 +258,7 @@ EOF
 ###  Estructura de pàgina
 ######################################################################
 
-# pagina_inici <titol> <seccio activa: panel|wan|lan|enrutar|switch|copies|registre>
+# pagina_inici <titol> <seccio activa: panel|wan|lan|enrutar|switchs|copies|registre>
 pagina_inici() {
 	local titol="$1" actiu="$2"
 
@@ -308,7 +308,7 @@ EOF
 	nav_item wan wan/wan.cgi world "WAN"
 	nav_item lan lan/lan.cgi network "LAN"
 	nav_item enrutar enrutar/enrutar.cgi route "Enrutar"
-	nav_item switch switch/switchs.cgi server-2 "Switchs"
+	nav_item switchs switchs/switchs.cgi server-2 "Switchs"
 	echo '        <li class="nav-item nav-sep"><span>Sistema</span></li>'
 	nav_item copies sistema/copies.cgi archive "Copias"
 	nav_item registre sistema/registre.cgi list-details "Registro"

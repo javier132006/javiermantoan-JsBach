@@ -95,6 +95,24 @@ fnc_instala_aplicacions() {
 	}
 
 	echo "✅ Aplicacions instal·lades"
+	fnc_configura_tftp
+}
+
+fnc_configura_tftp() {
+	### tftpd-hpa només escolta a la IP del router a la VLAN 1 (10.0.1.1), no a tot l'equip
+	[[ -d /etc/default ]] || return 0
+	echo "⚙️ configurar tftpd-hpa (10.0.1.1, /srv/tftp)"
+	cat > /etc/default/tftpd-hpa <<'EOT'
+TFTP_USERNAME="tftp"
+TFTP_DIRECTORY="/srv/tftp"
+TFTP_ADDRESS="10.0.1.1:69"
+TFTP_OPTIONS="--secure --create"
+EOT
+	mkdir -p /srv/tftp
+	chown tftp: /srv/tftp 2>/dev/null
+	systemctl enable tftpd-hpa >/dev/null 2>&1
+	systemctl restart tftpd-hpa >/dev/null 2>&1 ||
+		echo "ℹ️  tftpd-hpa no ha arrencat (encara no existeix la IP 10.0.1.1: inicia la LAN i fes: sudo systemctl restart tftpd-hpa)"
 }
 
 fnc_inicialitza_dades() (
