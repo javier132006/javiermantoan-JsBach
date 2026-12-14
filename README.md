@@ -23,9 +23,15 @@ El instalador necesita Internet y hace todo:
 4. Activa el servicio `jsbach_srv` y el de arranque automático.
 5. Configura la web en Apache y pide la contraseña del usuario `admin`.
 
-No se activa nada en la red hasta que pulses **Iniciar**. Si vuelves a ejecutar el instalador, conserva la base de datos y la configuración que ya existan.
+No se activa nada en la red hasta que pulses **Iniciar**. Al final, el instalador muestra qué tarjeta ha elegido como WAN y cuáles como puertos de la LAN: revísalo antes de iniciar nada, sobre todo si administras el equipo por SSH. Si vuelves a ejecutar el instalador, conserva la base de datos y la configuración que ya existan (también `switchs.conf`, la lista de switchs y sus configuraciones).
 
-Abre **http://localhost:8080/jsbach/main/main.cgi** y entra con `admin`.
+Sin terminal (por ejemplo, desde un script), la contraseña del primer usuario web se lee de un fichero:
+
+```bash
+sudo JSBACH_WEB_PASSWORD_FILE=/root/pw.txt ./install/install_jsb
+```
+
+Abre **http://localhost:8080/jsbach/main/main.cgi** (o, desde la LAN, **http://10.0.1.1:8080/jsbach/main/main.cgi**) y entra con `admin`.
 
 ### Opciones del instalador
 
@@ -39,6 +45,7 @@ Abre **http://localhost:8080/jsbach/main/main.cgi** y entra con `admin`.
 | `-w` | Solo configura la web en Apache |
 | `-u [usuario]` | Crea un usuario de la web o cambia su contraseña |
 | `-x` | Desinstala: detiene los módulos y quita servicios y web (conserva los datos) |
+| `-h` | Muestra la ayuda (una opción desconocida muestra la ayuda y termina con error) |
 
 ## Qué hace
 
@@ -50,7 +57,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 | `lan` | Red interna sobre el bridge `br0`: VLAN (red y puerta de enlace) y puertos físicos con VLAN sin etiqueta y etiquetadas. |
 | `enrutar` | Reenvío de paquetes IPv4 y NAT (`MASQUERADE`) para que la LAN salga a Internet por la WAN. |
 | `switchs` | Switchs TP-Link (y Cisco) por telnet: lista de switchs, y guardar, descargar, cargar y enviar su configuración por TFTP. |
-| `copies` | Copias de seguridad de la base de datos y la configuración WAN. |
+| `copies` | Copias de seguridad de la base de datos, la configuración WAN y los switchs (lista, `switchs.conf` y configuraciones guardadas). |
 | `model` | Plantilla. `scripts/scr_nova_funcio <nombre>` la copia para crear un módulo nuevo. |
 
 ### Interfaz web
@@ -65,7 +72,7 @@ Hecha con [Tabler](https://tabler.io) (iconos de Tabler Icons y gráficas con uP
 
 ### Consola
 
-`system/client_jsbach` es una consola interactiva con historial. Algunas órdenes:
+`system/client_jsbach` es una consola interactiva con historial. Habla con el servicio por el socket `/run/jsbach.sock`, que solo pueden usar root y la web, así que se ejecuta con `sudo /usr/local/JSBach/system/client_jsbach`. Algunas órdenes:
 
 ```
 wan estat
@@ -83,7 +90,10 @@ registre 20
 
 ## Protecciones
 
-- **Acceso:** el servicio `jsbach_srv` (puerto 1234) solo acepta conexiones desde el propio equipo, y la web pide usuario y contraseña.
+- **Acceso:** el servicio `jsbach_srv` escucha en un socket Unix (`/run/jsbach.sock`, `root:www-data`, permisos 660): solo root y la web pueden darle órdenes. La web pide usuario y contraseña y solo escucha en `127.0.0.1:8080` y en la IP de la LAN `10.0.1.1:8080`, nunca en la WAN.
+- **Ficheros:** todo `/usr/local/JSBach` es de `root:root` y solo root puede modificarlo, porque el servicio lo ejecuta como root. Las contraseñas de los switchs (lista, `switchs.conf`, configuraciones y copias de seguridad) solo las puede leer root.
+- **Web:** las acciones solo se ejecutan con un formulario POST de la propia web (con `Origin` o `Referer` del mismo servidor). Un enlace, una imagen o un formulario de otra página no ejecutan nada.
+- **Cortafuegos de la WAN:** al iniciar la WAN no se acepta ninguna conexión nueva que entre por ella (ni la web ni SSH) y no se reenvía nada de la WAN a la LAN si no es una respuesta. Para abrir puertos TCP a la WAN, edita `scripts/wan/tallafocs.conf` (`WAN_PORTS_OBERTS="22"`) y reinicia la WAN.
 - **Datos:** los scripts validan todo lo que reciben, igual desde la web que desde la consola: IPs, redes que no se solapan, interfaces que existen, VLAN en uso, etc. Las VLAN 1 y 2 no se pueden borrar ni renombrar.
 - **Parar lo que se inició:** al detener la WAN o el enrutamiento se deshace la configuración con la que se iniciaron, aunque después se haya cambiado.
 - **Sin dobles:** no se puede iniciar algo que ya está en marcha ni detener algo parado.
@@ -100,7 +110,9 @@ En el switch hay que activar **telnet** y tener un usuario administrador. La IP 
 - **Enviar conf**: el switch descarga la configuración guardada (`copy tftp startup-config ...`). Hay que reiniciarlo para que se aplique.
 - **Descargar** y **Cargar**: bajar la configuración guardada o subir un fichero como configuración de un switch.
 
-El servidor TFTP es `tftpd-hpa` (`/etc/default/tftpd-hpa`: `10.0.1.1:69`, `/srv/tftp`, opciones `--secure --create`). Si arranca el equipo y la LAN aún no tiene la IP `10.0.1.1`, el servicio falla: inicia la LAN y ejecuta `sudo systemctl restart tftpd-hpa`.
+El servidor TFTP es `tftpd-hpa` (`/etc/default/tftpd-hpa`: `10.0.1.1:69`, `/srv/tftp`, opciones `--secure --create`). El instalador activa `net.ipv4.ip_nonlocal_bind` (`/etc/sysctl.d/90-jsbach.conf`) para que arranque aunque la LAN aún no tenga la IP `10.0.1.1`; además, al iniciar la LAN se arranca si no estaba en marcha.
+
+Protección del TFTP: cada copia usa un nombre de fichero aleatorio (`<nombre>-<16 hex>.conf`) que se borra de `/srv/tftp` en cuanto termina, y solo las IP de los switchs de la lista pueden hablar con el puerto UDP 69 (cadena `JSBACH_TFTP` de iptables). Así otro equipo de la LAN no puede leer ni falsificar la configuración de un switch.
 
 ```
 switchs estat
@@ -111,6 +123,17 @@ switchs configurar enviar_conf sw-aula1
 switchs configurar mostrar
 switchs configurar esborrar sw-aula1
 ```
+
+### Pendiente de comprobar con un switch real
+
+Los switchs solo se han probado con un emulador. Con un TL-SG2210MP real hay que comprobar:
+
+1. Que cada línea enviada por telnet (`texto CR NUL CR LF`) cuenta como **un** Enter.
+2. Si al entrar con un usuario propio sin `enable` el switch queda en `#`; si queda en `>`, no puede ejecutar `copy`.
+3. Que acepta `copy startup-config tftp ip-address <ip> filename <nombre>` y `copy tftp startup-config ...` con nombres de fichero de unos 30 caracteres, y cuánto tarda (JSBach espera como máximo `SW_ESPERA_TFTP` = 20 s).
+4. Los textos de error y de éxito de `copy tftp startup-config`.
+5. Que el inicio de sesión no tarda más que las esperas fijas (`SW_ESPERA` = 1 s por paso).
+6. Que guardar el `startup-config` (y no el `running-config`) es lo que se quiere.
 
 ## Dónde se guarda cada cosa
 
