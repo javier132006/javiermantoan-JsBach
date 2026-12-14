@@ -58,6 +58,11 @@ fnc_copia_fitxers() {
 	find "$DESTI_FINAL/scripts" "$DESTI_FINAL/system" -type f ! -name '*.conf' ! -name '*.db' ! -name '*.css' \
 		! -name '*.tar.gz' -exec chmod 755 {} +
 	find "$DESTI_FINAL/cgi-bin" -type f -name '*.cgi' -exec chmod 755 {} +
+
+	# Switchs: llista buida (porta contrasenyes, només l'amo) i carpeta de configuracions
+	mkdir -p "$DESTI_FINAL/scripts/switchs/confs"
+	[[ -e "$DESTI_FINAL/scripts/switchs/llista" ]] || : > "$DESTI_FINAL/scripts/switchs/llista"
+	chmod 600 "$DESTI_FINAL/scripts/switchs/llista"
 	chmod 755 "$DESTI_FINAL/install/install_jsb"
 
 	echo "✅ Fitxers copiats"
