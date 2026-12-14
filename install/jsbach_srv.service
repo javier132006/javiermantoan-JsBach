@@ -4,10 +4,15 @@ Description=JSBACH CLI Service (socket Unix /run/jsbach.sock)
 [Service]
 # Socket Unix i no TCP: només hi poden entrar root i www-data (la web), no qualsevol usuari local.
 # La consola (system/client_jsbach) s'ha d'executar amb sudo.
-ExecStart=/usr/bin/socat UNIX-LISTEN:/run/jsbach.sock,fork,unlink-early,user=root,group=www-data,perm=0660 EXEC:/usr/local/JSBach/system/jsbach_cli
+# -t 600: quan el client acaba d'enviar l'ordre, socat espera fins a 10 minuts que acabi
+# (per defecte només 0,5 s: les ordres llargues, com salvar la conf d'un switch, es tallaven)
+ExecStart=/usr/bin/socat -t 600 UNIX-LISTEN:/run/jsbach.sock,fork,unlink-early,user=root,group=www-data,perm=0660 EXEC:/usr/local/JSBach/system/jsbach_cli
 ExecStopPost=/bin/rm -f /run/jsbach.sock
 # socat surt amb 143 quan systemd l'atura (SIGTERM): no és cap error
 SuccessExitStatus=143
+# En aturar o reiniciar el servei (p. ex. en reinstal·lar) només s'atura socat:
+# el dhcpcd de la WAN i les ordres en curs, que en són fills, continuen
+KillMode=process
 Restart=always
 
 [Install]

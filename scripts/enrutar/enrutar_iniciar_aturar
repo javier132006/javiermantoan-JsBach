@@ -34,7 +34,7 @@ fnc_enrutar_forward_off() {
 ######################################################################
 fnc_enrutar_iniciar() {
 
-	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
+	RESULTAT=$("$DIR_ENRUTAR/enrutar" estat 2>/dev/null | sed -n 1p)
 
 	if [ "$RESULTAT" = "$ACTIVAT" ]; then
 	    error "l'enrutament ja està actiu"
@@ -60,7 +60,7 @@ fnc_enrutar_iniciar() {
 ######################################################################
 fnc_enrutar_aturar() {
 	
-	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
+	RESULTAT=$("$DIR_ENRUTAR/enrutar" estat 2>/dev/null | sed -n 1p)
 
 	if [ "$RESULTAT" = "$DESACTIVAT" ]; then
 	    error "l'enrutament ja està desactivat"

@@ -47,7 +47,7 @@ espera() { # <segons> <ordre...>: repeteix fins que acabi bé
 srv() { printf '@proves %s\n' "$*" | timeout 180 socat -t 180 - UNIX-CONNECT:/run/jsbach.sock; }
 # Web
 web_get() { curl -s -m 120 -u "admin:$PW" "$W$1"; }
-web_post() { # <ruta> <camp=valor>...
+web_post() { # <ruta> <camp=valor | camp@fitxer>...
 	local ruta=$1 a=(); shift
 	for c in "$@"; do a+=(--data-urlencode "$c"); done
 	curl -s -m 180 -u "admin:$PW" -H "Origin: $W" "${a[@]}" "$W$ruta"
@@ -223,10 +223,11 @@ seccio "Iniciar WAN, LAN i Enrutar per la web"
 ######################################################################
 SORT="$(web_post /jsbach/wan/wan.cgi comand=iniciar)"
 no_conte "WAN iniciada sense error" "$SORT" "No se ha iniciado la WAN"
-espera 30 test -n "$(ip_wan0)" && passa "wan0 té IP per DHCP: $(ip_wan0)" || falla "wan0 té IP per DHCP" "$(ip a show wan0; journalctl -u jsbach_srv -n 30 --no-pager)"
-conte "només IPv4 a dhcpcd (-4)" "$(pgrep -af dhcpcd)" "-4"
+espera 30 bash -c '[ -n "$(ip -4 -o addr show dev wan0)" ]' && passa "wan0 té IP per DHCP: $(ip_wan0)" || falla "wan0 té IP per DHCP" "$(ip a show wan0; journalctl -u jsbach_srv -n 30 --no-pager)"
+conte "només IPv4 a dhcpcd (-4)" "$(pgrep -af dhcpcd)" "wan0 \[ip4\]"
 comprova "tallafocs WAN (JSBACH_WAN_IN) actiu" iptables -C INPUT -j JSBACH_WAN_IN
-conte "estat WAN actiu" "$(srv wan estat)" "^ACTIVAT"
+# El proveïdor simulat no dona DNS (no es pot tocar el DNS del runner): l'únic motiu acceptat és el DNS
+conte "estat WAN actiu (o només falta el DNS, que la prova no dona)" "$(srv wan estat)" "^ACTIVAT|servidor DNS"
 comprova "la web no és accessible des de la WAN" test "$(ns isp curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$(ip_wan0):8080/")" == "000"
 comprova "el runner continua tenint la seva ruta per defecte" ip route show default
 
@@ -239,7 +240,8 @@ conte "lan2: VLAN 2 etiquetada" "$(bridge vlan show dev lan2)" "\b2\b"
 comprova "PC de la VLAN 1 arriba al router" ns lanpc ping -c 1 -W 2 10.0.1.1
 comprova "PC de la VLAN 2 (etiquetada) arriba al router" ns pc2 ping -c 1 -W 2 10.0.2.1
 comprova "web des de la LAN (10.0.1.1:8080)" test "$(ns lanpc curl -s -m 5 -o /dev/null -w '%{http_code}' -u "admin:$PW" http://10.0.1.1:8080/jsbach/main/main.cgi)" == "200"
-comprova "port 80 de la LAN tancat (sense pàgina per defecte)" test "$(ns lanpc curl -s -m 5 -o /dev/null -w '%{http_code}' http://10.0.1.1/)" == "000"
+CODI80="$(ns lanpc curl -s -m 5 -o /dev/null -w '%{http_code}' http://10.0.1.1/)"
+[[ "$CODI80" == "000" ]] && passa "port 80 de la LAN tancat (sense pàgina per defecte)" || falla "port 80 de la LAN tancat (sense pàgina per defecte)" "codi $CODI80; $(grep -n Listen /etc/apache2/ports.conf)"
 comprova "tftpd escolta a 10.0.1.1:69" bash -c 'ss -ulnH | grep -q "10.0.1.1:69"'
 
 comprova "sense Enrutar, la LAN no surt" bash -c "! ip netns exec lanpc curl -s -m 3 http://192.0.2.1:8000/"
@@ -313,9 +315,10 @@ srv switchs configurar carregar sw3 "$(base64 -w0 "$TMP/sw3.dolent")" >/dev/null
 conte "Cisco: una ordre no vàlida es detecta com a error" "$(srv switchs configurar enviar_conf sw3)" "Error|Invalid"
 
 head -c 280000 /dev/urandom | base64 -w 76 > "$TMP/gran.conf"
-SORT="$(web_post /jsbach/switchs/switchs.cgi comand=carregar nom=sw2 dades="$(base64 -w0 "$TMP/gran.conf")")"
+base64 -w0 "$TMP/gran.conf" > "$TMP/gran.b64"
+SORT="$(web_post /jsbach/switchs/switchs.cgi comand=carregar nom=sw2 "dades@$TMP/gran.b64")"
 comprova "pujar un fitxer de ~370 KB per la web" cmp -s "$TMP/gran.conf" "$C/sw2.conf"
-conte "credencials amb espais rebutjades" "$(srv switchs configurar editar sw2 10.0.1.3 tplink propies 'a b' x y)" "Error"
+conte "credencials amb espais rebutjades (web)" "$(web_post /jsbach/switchs/switchs.cgi comand=editar nom=sw2 ip=10.0.1.3 tipus=tplink cred=propies 'usuari=a b' pass=x enable=y)" "Credenciales no válidas"
 
 conte "esborrar sw1" "$(srv switchs configurar esborrar sw1)" "eliminat"
 comprova "  ... i la seva configuració desada" test ! -e "$C/sw1.conf"
@@ -325,7 +328,7 @@ seccio "Còpies de seguretat"
 ######################################################################
 SORT="$(web_post /jsbach/sistema/copies.cgi comand=crear)"
 conte "crear còpia per la web" "$SORT" "Copia creada"
-NOM_COPIA="$(srv copies llistar | grep -oE '[A-Za-z0-9_.-]+\.tar\.gz' | tail -n1)"
+NOM_COPIA="$(srv copies llistar | grep -oE '[A-Za-z0-9_.-]+\.tar\.gz' | sort | tail -n1)"
 [[ -n "$NOM_COPIA" ]] && passa "còpia a la llista: $NOM_COPIA" || falla "còpia a la llista" "$(srv copies llistar)"
 curl -s -m 30 -u "admin:$PW" -o "$TMP/copia.tgz" "$W/jsbach/sistema/descarregar.cgi?nom=$NOM_COPIA"
 LLISTA_TAR="$(tar tzf "$TMP/copia.tgz" 2>&1)"
@@ -352,6 +355,8 @@ conte "  ... afegeix les variables noves als .conf conservats" "$SORT" "variable
 comprova "  ... conserva els switchs" grep -q '^sw3|' "$J/scripts/switchs/llista"
 comprova "  ... la web continua funcionant" test "$(codi_http -u "admin:$PW" "$W/jsbach/main/main.cgi")" == "200"
 comprova "  ... i la WAN continua activa" test -n "$(ip_wan0)"
+comprova "  ... amb el dhcpcd en marxa (reiniciar el servei no el mata)" pgrep -f 'dhcpcd.*wan0'
+comprova "web: una ordre llarga (salvar conf) no es talla" grep -q 'hostname' "$C/sw3.conf"
 # Arrencada: tornar a aplicar els mòduls que estaven actius no ha de trencar res
 systemctl restart jsbach_arrencada; sleep 2
 VIST="$(ns lanpc curl -s -m 5 http://192.0.2.1:8000/)"
@@ -366,16 +371,17 @@ comprova "  ... sense regles JSBACH_FWD" bash -c '! iptables -S | grep -q JSBACH
 web_post /jsbach/lan/lan.cgi comand=aturar >/dev/null
 comprova "LAN aturada (sense br0)" test ! -e /sys/class/net/br0
 SORT="$(web_post /jsbach/wan/wan.cgi comand=aturar)"
-espera 10 test -z "$(ip_wan0)" && passa "WAN aturada (wan0 sense IP)" || falla "WAN aturada (wan0 sense IP)" "$(ip a show wan0)"
+espera 10 bash -c '[ -z "$(ip -4 -o addr show dev wan0)" ]' && passa "WAN aturada (wan0 sense IP)" || falla "WAN aturada (wan0 sense IP)" "$(ip a show wan0)"
 comprova "  ... sense dhcpcd" test -z "$(pgrep -f 'dhcpcd.*wan0')"
 comprova "  ... sense tallafocs WAN" bash -c '! iptables -S | grep -q JSBACH_WAN'
 [[ "${PROVA_NM:-}" == "1" ]] && comprova "  ... i NetworkManager continua aturat" bash -c '! systemctl is-active --quiet NetworkManager'
 
-SORT="$("$REPO/install/install_jsb" -x 2>&1)"; RC=$?
+SORT="$(echo SI | "$REPO/install/install_jsb" -x 2>&1)"; RC=$?
 [[ $RC -eq 0 ]] && passa "desinstal·lar (-x)" || falla "desinstal·lar (-x)" "$(tail -n 20 <<< "$SORT")"
 comprova "  ... servei jsbach_srv tret" bash -c '! systemctl is-active --quiet jsbach_srv'
 comprova "  ... socket tret" test ! -e /run/jsbach.sock
 comprova "  ... web treta" test ! -e /etc/apache2/sites-enabled/jsbach.conf
+comprova "  ... Apache torna a escoltar al port 80" grep -qx 'Listen 80' /etc/apache2/ports.conf
 comprova "  ... sysctl tret" test ! -e /etc/sysctl.d/90-jsbach.conf
 comprova "  ... conserva les dades" test -f "$J/scripts/bd/jsbach.db"
 comprova "el runner continua tenint xarxa" ip route show default

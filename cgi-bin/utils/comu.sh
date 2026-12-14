@@ -128,6 +128,11 @@ es_nom_copia_web() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\.tar\.gz$ ]]; }
 
 # error_script "<sortida>" -> línies "Error: ..." que ha retornat un script
 error_script() {
+	# Sense cap resposta del servei l'ordre no s'ha fet (o s'ha tallat): no és un èxit
+	if [[ -z "${1//[[:space:]]/}" ]]; then
+		echo "el servicio no ha devuelto ninguna respuesta (la orden no se ha completado)"
+		return
+	fi
 	echo "$1" | sed -n 's/^Error: *//p'
 }
 

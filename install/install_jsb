@@ -258,6 +258,11 @@ fnc_instala_web() {
 		a2dissite -q 000-default
 		echo "   Desactivada la pàgina per defecte d'Apache (000-default, port 80)"
 	fi
+	# Sense cap web al port 80, Apache hi continuaria servint /var/www/html: es deixa d'escoltar-hi
+	if grep -qx 'Listen 80' /etc/apache2/ports.conf && ! grep -qsE '<VirtualHost[^>]*:80>' /etc/apache2/sites-enabled/*; then
+		sed -i 's/^Listen 80$/# JSBach: Listen 80/' /etc/apache2/ports.conf
+		echo "   Apache ja no escolta al port 80 (no hi ha cap web)"
+	fi
 
 	if ! apache2ctl configtest 2>/dev/null; then
 		apache2ctl configtest
@@ -345,7 +350,7 @@ fnc_desinstala() {
 		a2dissite -q "$(basename "$APACHE_SITE_DEST" .conf)" 2>/dev/null
 		rm -f "$APACHE_SITE_DEST" "$APACHE_HTPASSWD"
 		sed -i -e "/^Listen $APACHE_PORT\$/d" -e "/^Listen 127\.0\.0\.1:$APACHE_PORT\$/d" \
-			-e "/^Listen ${APACHE_LAN_IP//./\\.}:$APACHE_PORT\$/d" /etc/apache2/ports.conf
+			-e "/^Listen ${APACHE_LAN_IP//./\\.}:$APACHE_PORT\$/d" -e 's/^# JSBach: Listen 80$/Listen 80/' /etc/apache2/ports.conf
 		systemctl reload apache2 2>/dev/null || systemctl restart apache2
 		echo "✅ Interfície web treta (i els seus usuaris)"
 	fi
