@@ -1,0 +1,38 @@
+# Prova de JSBach de cap a cap en una màquina Ubuntu d'un sol ús de GitHub.
+# Instal·la JSBach, crea una xarxa virtual (espais de noms) amb switchs simulats
+# i fa servir la web, el servei i la consola: tests/prova_completa.sh
+name: Proves
+
+on:
+  push:
+    branches: [main, "fix/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    name: Prova completa (${{ matrix.os }}${{ matrix.nm && ', amb NetworkManager' || '' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            nm: false
+          - os: ubuntu-24.04
+            nm: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova completa
+        run: sudo PROVA_NM=${{ matrix.nm && '1' || '0' }} PROVA_LOGS="$RUNNER_TEMP/logs" bash tests/prova_completa.sh
+      - name: Registres
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registres-${{ matrix.os }}-nm-${{ matrix.nm }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
