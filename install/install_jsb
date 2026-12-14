@@ -46,38 +46,38 @@ fnc_copia_fitxers() {
 	fi
 
 	### Propietari i permisos
-	local propietari="$USUARI"
-	if ! id "$propietari" &>/dev/null; then
-		propietari="${SUDO_USER:-root}"
-		echo "⚠️  L'usuari '$USUARI' no existeix: s'usa '$propietari'"
-	fi
-	chown -R "$propietari": "$DESTI_FINAL"
-	chmod -R u+rwX,go+rX "$DESTI_FINAL"
+	# Tot és de root: el servei jsbach_srv (root) executa i inclou aquests fitxers,
+	# i si un altre usuari els pogués modificar es convertiria en root
+	chown -R root:root "$DESTI_FINAL"
+	chmod -R u+rwX,go+rX,go-w "$DESTI_FINAL"
 
 	# Executables: scripts, sistema i pàgines CGI
 	find "$DESTI_FINAL/scripts" "$DESTI_FINAL/system" -type f ! -name '*.conf' ! -name '*.db' ! -name '*.css' \
 		! -name '*.tar.gz' -exec chmod 755 {} +
 	find "$DESTI_FINAL/cgi-bin" -type f -name '*.cgi' -exec chmod 755 {} +
 
-	# Switchs: llista buida (porta contrasenyes, només l'amo) i carpeta de configuracions
+	# Switchs: llista buida, credencials per defecte i configuracions (porten contrasenyes: només root)
 	mkdir -p "$DESTI_FINAL/scripts/switchs/confs"
 	[[ -e "$DESTI_FINAL/scripts/switchs/llista" ]] || : > "$DESTI_FINAL/scripts/switchs/llista"
-	chmod 600 "$DESTI_FINAL/scripts/switchs/llista"
+	chmod 600 "$DESTI_FINAL/scripts/switchs/llista" "$DESTI_FINAL/scripts/switchs/switchs.conf"
+	chmod 700 "$DESTI_FINAL/scripts/switchs/confs"
+	find "$DESTI_FINAL/scripts/switchs/confs" -type f -exec chmod 600 {} +
 	chmod 755 "$DESTI_FINAL/install/install_jsb"
 
 	echo "✅ Fitxers copiats"
 }
 
 fnc_instala_aplicacions() {
-	### Comprovar connexió a internet
+	### Comprovar connexió a internet: es resol i es connecta (TCP 80) als servidors d'apt
 	echo "🔍 Comprovant connexió a internet..."
-	servidors_dns=$(resolvectl status | grep 'DNS Servers' | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}')
+	local servidors servidor connexio=0
+	servidors=$(grep -rhoE 'https?://[^/[:space:]]+' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null |
+		sed -E 's|^https?://||' | sort -u | head -n 3)
+	[[ -z "$servidors" ]] && servidors="archive.ubuntu.com"
 
-	connexio=0
-
-	for dns in $servidors_dns; do
-		echo "Provant $dns ..."
-		if ping -c1 -W1 "$dns" >/dev/null 2>&1; then
+	for servidor in $servidors; do
+		echo "Provant $servidor ..."
+		if timeout 5 bash -c "exec 3<>/dev/tcp/$servidor/80" 2>/dev/null; then
 			connexio=1
 			echo "✅ Connexió a internet detectada"
 			break
@@ -115,9 +115,21 @@ TFTP_OPTIONS="--secure --create"
 EOT
 	mkdir -p /srv/tftp
 	chown tftp: /srv/tftp 2>/dev/null
+	chmod 755 /srv/tftp
+	# Els fitxers que hi queden d'abans poden portar configuracions dels switchs
+	find /srv/tftp -maxdepth 1 -type f -name '*.conf' -delete 2>/dev/null
+	fnc_configura_sysctl
 	systemctl enable tftpd-hpa >/dev/null 2>&1
 	systemctl restart tftpd-hpa >/dev/null 2>&1 ||
-		echo "ℹ️  tftpd-hpa no ha arrencat (encara no existeix la IP 10.0.1.1: inicia la LAN i fes: sudo systemctl restart tftpd-hpa)"
+		echo "ℹ️  tftpd-hpa no ha arrencat. Revisa: journalctl -u tftpd-hpa"
+}
+
+fnc_configura_sysctl() {
+	### tftpd-hpa i Apache escolten a 10.0.1.1, que no existeix fins que s'inicia la LAN.
+	### Amb ip_nonlocal_bind poden arrencar igualment en encendre l'equip.
+	echo "net.ipv4.ip_nonlocal_bind = 1" > "$SYSCTL_DEST"
+	chmod 644 "$SYSCTL_DEST"
+	sysctl -q -p "$SYSCTL_DEST" >/dev/null 2>&1
 }
 
 fnc_inicialitza_dades() (
@@ -183,6 +195,13 @@ fnc_inicialitza_dades() (
 	fi
 
 	echo "✅ Dades de l'equip preparades (no s'activa res fins que ho inicies)"
+	echo
+	echo "   ┌─ Revisa-ho a la web abans d'iniciar res ─────────────────────"
+	echo "   │ WAN:              ${wan:-(cap)}"
+	echo "   │ Ports de la LAN:  $(sqlite3 "$fitxer_bd" "SELECT group_concat(interface, ' ') FROM bridge_ports;" 2>/dev/null)"
+	echo "   │ Si una d'aquestes targetes és la que fas servir per administrar"
+	echo "   │ l'equip (SSH), canvia-ho abans d'iniciar la WAN o la LAN."
+	echo "   └──────────────────────────────────────────────────────────────"
 )
 
 fnc_instala_web() {
@@ -194,7 +213,7 @@ fnc_instala_web() {
 		exit 1
 	fi
 
-	sed -e "s|APACHE_IP_PORT|*:$APACHE_PORT|" \
+	sed -e "s|APACHE_IP_PORT|127.0.0.1:$APACHE_PORT $APACHE_LAN_IP:$APACHE_PORT|" \
 		-e "s|APACHE_RUTA_CGI_BIN|$APACHE_RUTA_CGI_BIN|g" \
 		-e "s|APACHE_HTPASSWD|$APACHE_HTPASSWD|g" \
 		"$APACHE_SITE_SOURCE" > "$APACHE_SITE_DEST"
@@ -205,7 +224,14 @@ fnc_instala_web() {
 		fnc_usuari_web "$APACHE_USUARI_WEB"
 	fi
 
-	grep -q "^Listen $APACHE_PORT\$" /etc/apache2/ports.conf || echo "Listen $APACHE_PORT" >> /etc/apache2/ports.conf
+	# Només a la mateixa màquina i a la LAN: mai a la WAN.
+	# (es treu el «Listen 8080» de versions anteriors, que escoltava a totes les interfícies)
+	fnc_configura_sysctl
+	sed -i "/^Listen $APACHE_PORT\$/d" /etc/apache2/ports.conf
+	local adreca
+	for adreca in "127.0.0.1:$APACHE_PORT" "$APACHE_LAN_IP:$APACHE_PORT"; do
+		grep -qxF "Listen $adreca" /etc/apache2/ports.conf || echo "Listen $adreca" >> /etc/apache2/ports.conf
+	done
 
 	a2enmod -q $MODULS
 	a2ensite -q "$(basename "$APACHE_SITE_DEST" .conf)"
@@ -218,7 +244,7 @@ fnc_instala_web() {
 	systemctl enable --now apache2 >/dev/null 2>&1
 	systemctl restart apache2
 
-	echo "✅ Interfície web activa: http://localhost:$APACHE_PORT/jsbach/main/main.cgi"
+	echo "✅ Interfície web activa: http://localhost:$APACHE_PORT/jsbach/main/main.cgi (i des de la LAN: http://$APACHE_LAN_IP:$APACHE_PORT/jsbach/main/main.cgi)"
 }
 
 fnc_usuari_web() {
@@ -233,20 +259,43 @@ fnc_usuari_web() {
 		echo "❌ Nom d'usuari no vàlid: només lletres, números, punt, guió i guió baix"
 		exit 1
 	fi
-	if [[ ! -t 0 ]]; then
-		echo "❌ Cal un terminal per escriure la contrasenya. Executa: sudo $0 -u $usuari"
-		exit 1
-	fi
-
 	local opc=(-B)
 	[[ -s "$APACHE_HTPASSWD" ]] || opc+=(-c)
-	echo "Escriu la contrasenya de l'usuari web '$usuari':"
-	until htpasswd "${opc[@]}" "$APACHE_HTPASSWD" "$usuari"; do
-		echo "⚠️  No s'ha desat (les contrasenyes no coincideixen?). Torna-ho a provar."
-	done
+
+	if [[ -n "$JSBACH_WEB_PASSWORD_FILE" ]]; then
+		# Sense terminal: la contrasenya és la primera línia del fitxer
+		local contrasenya
+		[[ -r "$JSBACH_WEB_PASSWORD_FILE" ]] || { echo "❌ No es pot llegir $JSBACH_WEB_PASSWORD_FILE"; exit 1; }
+		IFS= read -r contrasenya < "$JSBACH_WEB_PASSWORD_FILE"
+		if [[ ${#contrasenya} -lt 8 ]]; then
+			echo "❌ La contrasenya de $JSBACH_WEB_PASSWORD_FILE ha de tenir almenys 8 caràcters"
+			exit 1
+		fi
+		printf '%s\n' "$contrasenya" | htpasswd "${opc[@]}" -i "$APACHE_HTPASSWD" "$usuari" ||
+			{ echo "❌ No s'ha pogut desar l'usuari web"; exit 1; }
+	elif [[ ! -t 0 ]]; then
+		echo "❌ Cal un terminal per escriure la contrasenya. Executa: sudo $0 -u $usuari"
+		echo "   (o, sense terminal: sudo JSBACH_WEB_PASSWORD_FILE=/ruta/fitxer $0 -u $usuari)"
+		exit 1
+	else
+		echo "Escriu la contrasenya de l'usuari web '$usuari':"
+		until htpasswd "${opc[@]}" "$APACHE_HTPASSWD" "$usuari"; do
+			echo "⚠️  No s'ha desat (les contrasenyes no coincideixen?). Torna-ho a provar."
+		done
+	fi
 	chown root:www-data "$APACHE_HTPASSWD"
 	chmod 640 "$APACHE_HTPASSWD"
 	echo "✅ Usuari web '$usuari' desat"
+}
+
+# Abans d'instal·lar res: si encara no hi ha cap usuari web, cal poder-lo crear
+# (terminal o JSBACH_WEB_PASSWORD_FILE). Així no es queda la instal·lació a mitges.
+fnc_comprova_usuari_web() {
+	[[ -s "$APACHE_HTPASSWD" || -t 0 || -n "$JSBACH_WEB_PASSWORD_FILE" ]] && return 0
+	echo "❌ Encara no hi ha cap usuari web i no hi ha terminal per escriure'n la contrasenya."
+	echo "   Executa l'instal·lador des d'un terminal o indica un fitxer amb la contrasenya:"
+	echo "   sudo JSBACH_WEB_PASSWORD_FILE=/ruta/fitxer $0 $*"
+	exit 1
 }
 
 fnc_desinstala() {
@@ -265,14 +314,15 @@ fnc_desinstala() {
 	fi
 
 	systemctl disable --now jsbach_arrencada jsbach_srv >/dev/null 2>&1
-	rm -f "$SERVICE_DEST" "$ARRENCADA_DEST"
+	rm -f "$SERVICE_DEST" "$ARRENCADA_DEST" "$SYSCTL_DEST"
 	systemctl daemon-reload
 	echo "✅ Serveis trets"
 
 	if command -v a2dissite >/dev/null; then
 		a2dissite -q "$(basename "$APACHE_SITE_DEST" .conf)" 2>/dev/null
 		rm -f "$APACHE_SITE_DEST" "$APACHE_HTPASSWD"
-		sed -i "/^Listen $APACHE_PORT\$/d" /etc/apache2/ports.conf
+		sed -i -e "/^Listen $APACHE_PORT\$/d" -e "/^Listen 127\.0\.0\.1:$APACHE_PORT\$/d" \
+			-e "/^Listen ${APACHE_LAN_IP//./\\.}:$APACHE_PORT\$/d" /etc/apache2/ports.conf
 		systemctl reload apache2 2>/dev/null || systemctl restart apache2
 		echo "✅ Interfície web treta (i els seus usuaris)"
 	fi
@@ -303,7 +353,7 @@ fnc_instala_servei() {
 	echo "✅ En arrencar l'equip s'iniciaran els mòduls que estiguen actius"
 
 	if systemctl is-active --quiet jsbach_srv; then
-		echo "✅ Servei jsbach_srv en marxa (port 1234)"
+		echo "✅ Servei jsbach_srv en marxa (socket /run/jsbach.sock, només root i www-data)"
 	else
 		echo "❌ El servei jsbach_srv no ha arrancat. Revisa: journalctl -u jsbach_srv"
 		exit 1
@@ -316,6 +366,17 @@ fnc_instala_servei() {
 ###  Main
 ######################################################################
 
+fnc_ajuda() {
+	echo "-f sols instal·la els fitxer"
+	echo "-a sols instal·la les aplicacion amb apt"
+	echo "-s sols instal·la i arranca el servei jsbach_srv i la interfície web"
+	echo "-w sols configura la interfície web a Apache"
+	echo "-d sols crea la base de dades i la configuració WAN d'aquest equip (si no existeixen)"
+	echo "-u [usuari] crea un usuari de la web o en canvia la contrasenya (per defecte: $APACHE_USUARI_WEB)"
+	echo "-x desinstal·la: atura els mòduls i treu els serveis i la web (conserva les dades)"
+	echo "Sense terminal, la contrasenya del primer usuari web es llegeix de JSBACH_WEB_PASSWORD_FILE"
+}
+
 if [[ "$EUID" -ne 0 && ( $# -eq 0 || "$1" =~ ^-(f|a|s|w|u|d|x)$ ) ]]; then
 	echo "Aquest script s'ha d'executar com a root (sudo $0 [ -f | -a | -s | -w | -u | -d | -x ])" >&2
 	exit 1
@@ -323,6 +384,7 @@ fi
 
 # si no hi ha arguments ho fa tot
 if [ $# -lt 1 ]; then
+	fnc_comprova_usuari_web
 	fnc_copia_fitxers
 	fnc_instala_aplicacions
 	fnc_inicialitza_dades || exit 1
@@ -344,9 +406,11 @@ case "$OPCIO_1" in
 	fnc_instala_aplicacions
 	;;
 -s)
+	fnc_comprova_usuari_web -s
 	fnc_instala_servei
 	;;
 -w)
+	fnc_comprova_usuari_web -w
 	fnc_instala_web
 	;;
 -u)
@@ -358,13 +422,12 @@ case "$OPCIO_1" in
 -x)
 	fnc_desinstala
 	;;
+-h | --help)
+	fnc_ajuda
+	;;
 *)
-	echo "-f sols instal·la els fitxer"
-	echo "-a sols instal·la les aplicacion amb apt"
-	echo "-s sols instal·la i arranca el servei jsbach_srv i la interfície web"
-	echo "-w sols configura la interfície web a Apache"
-	echo "-d sols crea la base de dades i la configuració WAN d'aquest equip (si no existeixen)"
-	echo "-u [usuari] crea un usuari de la web o en canvia la contrasenya (per defecte: $APACHE_USUARI_WEB)"
-	echo "-x desinstal·la: atura els mòduls i treu els serveis i la web (conserva les dades)"
+	echo "Opció desconeguda: $OPCIO_1" >&2
+	fnc_ajuda >&2
+	exit 1
 	;;
 esac

@@ -1,14 +1,14 @@
 [Unit]
-Description=JSBACH CLI TCP Service
+Description=JSBACH CLI Service (socket Unix /run/jsbach.sock)
 
 [Service]
-# Només escolta a la mateixa màquina: la web i client_jsbach hi accedeixen per 127.0.0.1
-ExecStart=/usr/bin/socat TCP-LISTEN:1234,bind=127.0.0.1,reuseaddr,fork EXEC:/usr/local/JSBach/system/jsbach_cli
+# Socket Unix i no TCP: només hi poden entrar root i www-data (la web), no qualsevol usuari local.
+# La consola (system/client_jsbach) s'ha d'executar amb sudo.
+ExecStart=/usr/bin/socat UNIX-LISTEN:/run/jsbach.sock,fork,unlink-early,user=root,group=www-data,perm=0660 EXEC:/usr/local/JSBach/system/jsbach_cli
+ExecStopPost=/bin/rm -f /run/jsbach.sock
+# socat surt amb 143 quan systemd l'atura (SIGTERM): no és cap error
+SuccessExitStatus=143
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
-
-#cp /usr/local/JSBach/install/jsbach_srv.service /etc/systemd/system  
-#chmod 644 /etc/systemd/system/jsbach_srv.service  
-#chown root:root /etc/systemd/system/jsbach_srv.service

@@ -6,8 +6,13 @@ source "$SCRIPT_DIR/../utils/utils"
 
 ######################################################################
 ###  Còpies de seguretat de la configuració
-###  Cada còpia és un .tar.gz amb jsbach.db i wan.conf a $DIR_COPIES_DADES
+###  Cada còpia és un .tar.gz a $DIR_COPIES_DADES (només root) amb:
+###    jsbach.db, wan.conf i, dels switchs, switchs/llista,
+###    switchs/switchs.conf i switchs/confs/*.conf
 ######################################################################
+
+# Els switchs porten contrasenyes: les còpies només les pot llegir root
+umask 077
 
 # Nom vàlid d'una còpia: AAAAMMDD-HHMMSS[-N].tar.gz
 es_nom_copia() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\.tar\.gz$ ]]; }
@@ -15,8 +20,13 @@ es_nom_copia() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\.tar\.gz$ ]]; }
 ######################################################################
 ###  Crear
 ######################################################################
+# crear [auto]: amb "auto" (còpia automàtica abans d'un canvi) no es crea si
+# el contingut és igual que el de l'última còpia, perquè les còpies repetides
+# no facin fora del límit de MAX_COPIES les que són útils
 fnc_copies_crear() {
+	local auto="$1"
 	mkdir -p "$DIR_COPIES_DADES"
+	chmod 700 "$DIR_COPIES_DADES"
 	local nom base n=1 tmp
 	base="$(date '+%Y%m%d-%H%M%S')"
 	nom="$base.tar.gz"
@@ -28,13 +38,38 @@ fnc_copies_crear() {
 		sqlite3 "$DIR_BD/$BD" ".backup '$tmp/$BD'" || { rm -rf "$tmp"; error "no s'ha pogut copiar la base de dades"; }
 	fi
 	[[ -f "$DIR_WAN/wan.conf" ]] && cp "$DIR_WAN/wan.conf" "$tmp/wan.conf"
+	# Switchs: llista, credencials per defecte i configuracions desades
+	if [[ -d "$DIR_SWITCHS" ]]; then
+		mkdir -p "$tmp/switchs/confs"
+		[[ -f "$DIR_SWITCHS/llista" ]] && cp "$DIR_SWITCHS/llista" "$tmp/switchs/llista"
+		[[ -f "$DIR_SWITCHS/switchs.conf" ]] && cp "$DIR_SWITCHS/switchs.conf" "$tmp/switchs/switchs.conf"
+		local f
+		for f in "$DIR_SWITCHS"/confs/*.conf; do
+			[[ -f "$f" ]] && cp "$f" "$tmp/switchs/confs/"
+		done
+	fi
 	if [[ -z "$(ls -A "$tmp")" ]]; then
 		rm -rf "$tmp"
 		error "no hi ha res a copiar"
 	fi
+
+	if [[ "$auto" == "auto" ]]; then
+		local ultima comparar
+		ultima="$(ls -1t "$DIR_COPIES_DADES"/*.tar.gz 2>/dev/null | head -n 1)"
+		if [[ -n "$ultima" ]]; then
+			comparar="$(mktemp -d)"
+			if tar -C "$comparar" -xzf "$ultima" 2>/dev/null && diff -rq "$tmp" "$comparar" >/dev/null 2>&1; then
+				rm -rf "$tmp" "$comparar"
+				basename "$ultima"
+				return 0
+			fi
+			rm -rf "$comparar"
+		fi
+	fi
+
 	tar -C "$tmp" -czf "$DIR_COPIES_DADES/$nom" . || { rm -rf "$tmp"; error "no s'ha pogut crear la còpia"; }
 	rm -rf "$tmp"
-	chmod 644 "$DIR_COPIES_DADES/$nom"
+	chmod 600 "$DIR_COPIES_DADES/$nom"
 
 	# Només es guarden les últimes MAX_COPIES
 	ls -1t "$DIR_COPIES_DADES"/*.tar.gz 2>/dev/null | tail -n +$((MAX_COPIES + 1)) | xargs -r rm -f
@@ -55,6 +90,25 @@ fnc_copies_llistar() {
 ######################################################################
 ###  Restaurar
 ######################################################################
+
+# Comprova els fitxers dels switchs d'una còpia desempaquetada a $1.
+# switchs.conf es carrega amb «source»: només s'hi accepten assignacions simples.
+fnc_copies_valida_switchs() {
+	local d="$1/switchs" f
+	[[ -d "$d" ]] || return 0
+	if [[ -f "$d/llista" ]] && grep -qvE '^$|^[A-Za-z0-9_-]+\|[0-9.]+$|^[A-Za-z0-9_-]+\|[0-9.]+\|(defecte|propies)?\|[A-Za-z0-9._@#%+!:,-]*\|[A-Za-z0-9._@#%+!:,-]*\|[A-Za-z0-9._@#%+!:,-]*\|(tplink|cisco)?$' "$d/llista"; then
+		return 1
+	fi
+	if [[ -f "$d/switchs.conf" ]] && grep -qvE '^[[:space:]]*(#.*)?$|^[A-Z][A-Z0-9_]*="(\$DIR_SWITCHS/)?[A-Za-z0-9._@#%+!:,/ -]*"$|^[A-Z][A-Z0-9_]*=[A-Za-z0-9._@#%+!:,/-]*$' "$d/switchs.conf"; then
+		return 1
+	fi
+	for f in "$d"/confs/* "$d"/confs/.[!.]*; do
+		[[ -e "$f" ]] || continue
+		[[ -f "$f" && "$(basename "$f")" =~ ^[A-Za-z0-9_-]+\.conf$ ]] || return 1
+		LC_ALL=C grep -qP '[\x00-\x08\x0b-\x1f\x7f]' "$f" && return 1
+	done
+	return 0
+}
 fnc_copies_restaurar() {
 	local nom="$1" tmp
 	[[ -n "$nom" ]] || error "falta el nom de la còpia (mira-ho amb: copies llistar)"
@@ -76,6 +130,7 @@ fnc_copies_restaurar() {
 		rm -rf "$tmp"
 		error "el fitxer wan.conf de la còpia $nom no és vàlid"
 	fi
+	fnc_copies_valida_switchs "$tmp" || { rm -rf "$tmp"; error "els fitxers dels switchs de la còpia $nom no són vàlids"; }
 
 	# Abans de restaurar, guardem l'estat actual per poder tornar enrere
 	local abans
@@ -83,6 +138,17 @@ fnc_copies_restaurar() {
 
 	[[ -f "$tmp/$BD" ]] && sqlite3 "$DIR_BD/$BD" ".restore '$tmp/$BD'"
 	[[ -f "$tmp/wan.conf" ]] && cp "$tmp/wan.conf" "$DIR_WAN/wan.conf"
+	if [[ -d "$tmp/switchs" ]]; then
+		[[ -f "$tmp/switchs/llista" ]] && cat "$tmp/switchs/llista" > "$DIR_SWITCHS/llista"
+		[[ -f "$tmp/switchs/switchs.conf" ]] && cat "$tmp/switchs/switchs.conf" > "$DIR_SWITCHS/switchs.conf"
+		mkdir -p "$DIR_SWITCHS/confs"
+		rm -f "$DIR_SWITCHS"/confs/*.conf
+		local f
+		for f in "$tmp"/switchs/confs/*.conf; do
+			[[ -f "$f" ]] && cp "$f" "$DIR_SWITCHS/confs/"
+		done
+		chmod 600 "$DIR_SWITCHS/llista" "$DIR_SWITCHS/switchs.conf" "$DIR_SWITCHS"/confs/*.conf 2>/dev/null
+	fi
 	rm -rf "$tmp"
 
 	echo "Còpia $nom restaurada (l'estat anterior s'ha guardat a $abans)"
@@ -90,10 +156,21 @@ fnc_copies_restaurar() {
 }
 
 ######################################################################
+###  Descarregar: la còpia en base64 (les còpies són només de root;
+###  la web la demana al servei i la descodifica)
+######################################################################
+fnc_copies_descarregar() {
+	es_nom_copia "$1" || error "nom de còpia no vàlid: '$1'"
+	[[ -f "$DIR_COPIES_DADES/$1" ]] || error "la còpia $1 no existeix"
+	base64 -w 0 "$DIR_COPIES_DADES/$1"
+	echo
+}
+
+######################################################################
 ###  MAIN
 ######################################################################
 
-MSG="Error: opcio desconeguda falta [ crear | llistar | restaurar <nom> ]"
+MSG="Error: opcio desconeguda falta [ crear | llistar | restaurar <nom> | descarregar <nom> ]"
 
 if [ $# -lt 1 ]; then
 	echo "$MSG"
@@ -105,13 +182,16 @@ shift
 
 case "$OPCIO_1" in
 crear)
-	fnc_copies_crear
+	fnc_copies_crear "$1"
 	;;
 llistar)
 	fnc_copies_llistar
 	;;
 restaurar)
 	fnc_copies_restaurar "$1"
+	;;
+descarregar)
+	fnc_copies_descarregar "$1"
 	;;
 *)
 	echo "$MSG"

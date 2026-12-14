@@ -21,6 +21,7 @@ fnc_lan_vlan_valida() {
 	# No es pot solapar amb cap altra VLAN
 	while IFS='|' read -r altre_vid altra_xarxa; do
 		[[ -z "$altre_vid" || "$altre_vid" == "$propi" ]] && continue
+		es_cidr "$altra_xarxa" || error "la VLAN $altre_vid té una xarxa no vàlida a la base de dades ('$altra_xarxa'); corregeix-la primer"
 		xarxes_solapen "$ip_xarxa" "$altra_xarxa" && error "la xarxa $ip_xarxa se solapa amb la VLAN $altre_vid ($altra_xarxa)"
 	done < <(sqlite3 "$DIR_BD/$BD" "SELECT vlan.vid, lan.ip_xarxa FROM vlan JOIN lan ON vlan.lan_id = lan.id;")
 

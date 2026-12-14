@@ -1,22 +1,33 @@
 #!/bin/bash
+# Consola de JSBach. Parla amb el servei jsbach_srv pel socket Unix,
+# que només és accessible per root (i www-data): s'ha d'executar amb sudo.
 
-IP="127.0.0.1"
+SOCK="/run/jsbach.sock"
+
+if [[ ! -w "$SOCK" ]]; then
+	echo "No es pot accedir a $SOCK. Executa-ho amb sudo (i comprova que jsbach_srv està en marxa)." >&2
+	exit 1
+fi
+
+# Al registre hi surt l'usuari que ha fet sudo
+USUARI_REAL="${SUDO_USER:-${USER:-cli}}"
+[[ "$USUARI_REAL" =~ ^[A-Za-z0-9_.-]{1,32}$ ]] || USUARI_REAL="cli"
 
 HISTFILE="$HOME/.jbs_cli_history"
 
 # Carrega historial existent
 history -r "$HISTFILE" 2>/dev/null
 
-PROMPT=$(echo "prompt" | nc $IP 1234)
+PROMPT=$(echo "prompt" | nc -U "$SOCK")
 
 while true; do
-	read -e -p "$PROMPT> " cmd
+	read -r -e -p "$PROMPT> " cmd || break
 
 	if [ -z "$cmd" ]; then
 		cmd="help"
 	fi
 
-	# Guarda en historial (evita duplicats consecutius si vols)
+	# Guarda en historial
 	history -s "$cmd"
 	history -a "$HISTFILE"
 
@@ -25,5 +36,5 @@ while true; do
 	fi
 
 	# "@usuari" perquè el registre d'ordres sàpiga qui l'ha executada
-	echo "@${USER:-cli} $cmd" | nc $IP 1234
+	printf '@%s %s\n' "$USUARI_REAL" "$cmd" | nc -U "$SOCK"
 done

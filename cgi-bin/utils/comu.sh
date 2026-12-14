@@ -2,7 +2,7 @@
 ######################################################################
 ###  Llibreria comuna de la interfície web de JSBach
 ###  S'inclou des de cada CGI:  source "$(dirname "$0")/../utils/comu.sh"
-###  Només és interfície: parla amb el servei jsbach_srv (socket 1234)
+###  Només és interfície: parla amb el servei jsbach_srv (socket /run/jsbach.sock)
 ###  i, en mode lectura, amb la base de dades per a mostrar llistats.
 ######################################################################
 
@@ -18,8 +18,8 @@ else
 	source "$DIR_CGI/../scripts/utils/variables.conf"
 fi
 
-SRV_IP="127.0.0.1"
-SRV_PORT="1234"
+# Socket Unix del servei jsbach_srv (root:www-data, 660)
+SRV_SOCK="/run/jsbach.sock"
 URL_BASE="/jsbach"
 
 ######################################################################
@@ -27,25 +27,28 @@ URL_BASE="/jsbach"
 ######################################################################
 
 DADES="$QUERY_STRING"
-if [[ "$REQUEST_METHOD" == "POST" && -n "$CONTENT_LENGTH" ]]; then
+if [[ "$REQUEST_METHOD" == "POST" && "$CONTENT_LENGTH" =~ ^[0-9]+$ ]]; then
 	read -r -n "$CONTENT_LENGTH" COS_POST
 	DADES="$DADES&$COS_POST"
 fi
 
-# Només s'accepten accions enviades des d'aquesta mateixa web.
-# Si una altra pàgina intenta enviar un formulari aquí, s'ignora l'acció.
+# Les accions (comand=...) només s'accepten per POST i des d'aquesta mateixa web:
+#  - un GET (un enllaç, una <img>, una redirecció) mai executa res;
+#  - un POST ha de portar Origin o Referer d'aquest mateix servidor.
+# Si no, s'ignora l'acció i es mostra un avís.
 ORIGEN_REBUTJAT=0
 if [[ "$REQUEST_METHOD" == "POST" ]]; then
 	origen="${HTTP_ORIGIN:-$HTTP_REFERER}"
-	if [[ -n "$origen" ]]; then
-		host_origen="${origen#*://}"
-		host_origen="${host_origen%%/*}"
-		if [[ "$host_origen" != "$HTTP_HOST" ]]; then
-			ORIGEN_REBUTJAT=1
-			DADES="$QUERY_STRING"
-			DADES="${DADES//comand=/ignorat=}"
-		fi
+	host_origen="${origen#*://}"
+	host_origen="${host_origen%%/*}"
+	if [[ -z "$origen" || "$host_origen" != "$HTTP_HOST" ]]; then
+		ORIGEN_REBUTJAT=1
 	fi
+elif [[ "&$DADES" == *"&comand="* ]]; then
+	ORIGEN_REBUTJAT=1
+fi
+if [[ $ORIGEN_REBUTJAT -eq 1 ]]; then
+	DADES="${QUERY_STRING//comand=/ignorat=}"
 fi
 
 # param <nom>  -> valor descodificat (url-encoded) o buit
@@ -80,10 +83,10 @@ esc() {
 # ordre "<text>"  -> sortida de l'ordre
 ordre() {
 	# "@usuari" al davant perquè el registre sàpiga qui ha fet cada canvi
-	echo "@${REMOTE_USER:-web} $*" | timeout 60 nc "$SRV_IP" "$SRV_PORT" 2>/dev/null
+	echo "@${REMOTE_USER:-web} $*" | timeout 60 nc -U "$SRV_SOCK" 2>/dev/null
 }
 
-SRV_PROMPT="$(echo "prompt" | timeout 3 nc "$SRV_IP" "$SRV_PORT" 2>/dev/null)"
+SRV_PROMPT="$(echo "prompt" | timeout 3 nc -U "$SRV_SOCK" 2>/dev/null)"
 if [[ -n "$SRV_PROMPT" ]]; then SRV_OK=1; else SRV_OK=0; fi
 
 # estat_de <modul> -> "ACTIVAT" | "DESACTIVAT" | "DESCONEGUT" | "SENSE_SERVEI"
@@ -111,6 +114,9 @@ motiu_de() {
 ######################################################################
 
 source "$DIR_SCRIPTS/utils/utils"
+
+# Nom vàlid d'una còpia de seguretat: AAAAMMDD-HHMMSS[-N].tar.gz
+es_nom_copia_web() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\.tar\.gz$ ]]; }
 
 # error_script "<sortida>" -> línies "Error: ..." que ha retornat un script
 error_script() {
@@ -329,11 +335,11 @@ EOF
 <main class="container-xl contingut" id="contingut">
 EOF
 	if [[ $ORIGEN_REBUTJAT -eq 1 ]]; then
-		avis error "Acción bloqueada" "La petición venía de otra página web y no se ha ejecutado. Si la has enviado tú, vuelve a hacerlo desde esta interfaz."
+		avis error "Acción bloqueada" "La petición no venía de un formulario de esta interfaz (otra página web, un enlace o una dirección escrita a mano) y no se ha ejecutado. Si la has enviado tú, vuelve a hacerlo desde los botones de esta interfaz."
 	fi
 	if [[ $SRV_OK -ne 1 ]]; then
 		avis error "No hay conexión con el servicio jsbach_srv" \
-			"La interfaz envía las órdenes a <code>$SRV_IP:$SRV_PORT</code> y no obtiene respuesta. Arranca el servicio con <code>sudo systemctl start jsbach_srv</code> y recarga la página."
+			"La interfaz envía las órdenes a <code>$SRV_SOCK</code> y no obtiene respuesta. Arranca el servicio con <code>sudo systemctl start jsbach_srv</code> y recarga la página."
 	fi
 }
 

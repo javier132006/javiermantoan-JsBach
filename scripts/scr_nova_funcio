@@ -1,14 +1,38 @@
 #!/bin/bash
+# Crea un mòdul nou a partir de la plantilla «model»:
+#   scripts/scr_nova_funcio <nom_nou>
+# Es pot executar des de qualsevol carpeta.
+
+set -e
 
 if [ $# -ne 1 ]; then
-	echo "Ús: $0 <nom_nou>"
+	echo "Ús: $0 <nom_nou>" >&2
 	exit 1
 fi
 
 NOU_NOM="$1"
+# Només minúscules, números i _ (el nom es fa servir en camins, en sed i com a variable)
+if [[ ! "$NOU_NOM" =~ ^[a-z][a-z0-9_]{0,30}$ ]]; then
+	echo "Error: el nom '$NOU_NOM' no és vàlid: ha de començar per una lletra minúscula i només pot tenir minúscules, números i _" >&2
+	exit 1
+fi
 NOU_NOM_UPPER=$(echo "$NOU_NOM" | tr '[:lower:]' '[:upper:]')
 
+# Sempre des de la carpeta scripts/, la del mateix script
+cd "$(dirname "$(readlink -f "$0")")"
+
 PLANTILLA="model"
+CLI="../system/jsbach_cli"
+VARIABLES="./utils/variables.conf"
+
+[[ -d "$PLANTILLA" ]] || { echo "Error: no es troba la plantilla '$PLANTILLA' a $(pwd)" >&2; exit 1; }
+[[ -e "$NOU_NOM" ]] && { echo "Error: ja existeix '$NOU_NOM' a $(pwd)" >&2; exit 1; }
+grep -q '#nova funcio' "$CLI" || { echo "Error: falta la marca '#nova funcio' a $CLI" >&2; exit 1; }
+grep -q '#nou dir' "$VARIABLES" || { echo "Error: falta la marca '#nou dir' a $VARIABLES" >&2; exit 1; }
+if grep -q "^[[:space:]]*\"$NOU_NOM\")" "$CLI"; then
+	echo "Error: l'ordre '$NOU_NOM' ja existeix a $CLI" >&2
+	exit 1
+fi
 
 # Copiar la carpeta
 cp -R "$PLANTILLA" "$NOU_NOM"
@@ -21,17 +45,16 @@ find "$NOU_NOM" -type f -exec sed -i \
 
 #Afegir a jsbach_cli
 sed -i "/#nova funcio/i\\
-\t\"$NOU_NOM\")\\
-\t\t\"\$DIR_$NOU_NOM_UPPER/$NOU_NOM\" \$Arguments\\
-\t\t;;
-" ../system/jsbach_cli
-sed -i "s/ ]\" #nou_comand/  $NOU_NOM ]\" #nou_comand/" ../system/jsbach_cli
-
+\t\t\"$NOU_NOM\")\\
+\t\t\t\"\$DIR_$NOU_NOM_UPPER/$NOU_NOM\" \"\${Arguments[@]}\"\\
+\t\t\t;;
+" "$CLI"
+sed -i "s/ ]\" #nou_comand/  $NOU_NOM ]\" #nou_comand/" "$CLI"
 
 #Afegir a variables
 sed -i "/#nou dir/i\\
 DIR_$NOU_NOM_UPPER=\"\$DIR_SCRIPTS/$NOU_NOM\"
-" ./utils/variables.conf
+" "$VARIABLES"
 
 # Renombrar fitxers i directoris
 find "$NOU_NOM" -depth | while read -r item; do
@@ -47,4 +70,4 @@ find "$NOU_NOM" -depth | while read -r item; do
 	fi
 done
 
-echo "Funcio creada a '$NOU_NOM'"
+echo "Funcio creada a '$(pwd)/$NOU_NOM'"

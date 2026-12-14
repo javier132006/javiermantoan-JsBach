@@ -121,7 +121,7 @@
     // LAN: segons si existeix br0 i quines VLAN estan creades
     var lan = d.br0 ? 'on' : 'off';
     document.querySelectorAll('[data-mapa-node="lan"],[data-mapa-cable="lan"],[data-mapa-node="lan"] .node-nom .led').forEach(function (el) { onOff(el, lan); });
-    document.querySelectorAll('[data-vid]').forEach(function (el) {
+    document.querySelectorAll('[data-mapa=vlan][data-vid]').forEach(function (el) {
       var on = d.br0 && d.vlans.indexOf(parseInt(el.getAttribute('data-vid'), 10)) !== -1;
       el.classList.toggle('on', on); el.classList.toggle('off', !on);
     });

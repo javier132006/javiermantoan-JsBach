@@ -68,6 +68,7 @@ fnc_wan_config_guardar_manual() {
 	# La xarxa WAN no pot coincidir amb cap xarxa de la LAN
 	while IFS='|' read -r vid xarxa; do
 		[[ -z "$vid" ]] && continue
+		es_cidr "$xarxa" || error "la VLAN $vid té una xarxa no vàlida a la base de dades ('$xarxa'); corregeix-la primer"
 		xarxes_solapen "$WAN_IP_MASC" "$xarxa" && error "la xarxa WAN $WAN_IP_MASC se solapa amb la VLAN $vid ($xarxa)"
 	done < <(sqlite3 "$DIR_BD/$BD" "SELECT vlan.vid, lan.ip_xarxa FROM vlan JOIN lan ON vlan.lan_id=lan.id;")
 
