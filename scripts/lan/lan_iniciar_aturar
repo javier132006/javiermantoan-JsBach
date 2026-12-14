@@ -15,6 +15,23 @@ fnc_lan_iniciar() {
 	done
 	[[ -n "$falten" ]] && error "aquests ports de la base de dades no existeixen en aquest equip: ${falten% }; treu-los primer"
 
+	# Abans de crear res, totes les files de la base de dades han de ser vàlides
+	# (si no, la LAN quedaria a mitges: una VLAN sense IP, un port sense VLAN...)
+	local vid ip_xarxa ip_gateway if_lan interface vlan_untag vlans_tag
+	while IFS='|' read -r vid ip_xarxa ip_gateway if_lan; do
+		[[ -z "$vid" ]] && continue
+		es_vid "$vid" || error "la base de dades té una VLAN amb un VID no vàlid ('$vid')"
+		es_xarxa "$ip_xarxa" || error "la VLAN $vid té una xarxa no vàlida a la base de dades ('$ip_xarxa')"
+		es_cidr "$ip_gateway" && es_host_de "${ip_gateway%/*}" "$ip_xarxa" ||
+			error "la VLAN $vid té una porta d'enllaç no vàlida a la base de dades ('$ip_gateway')"
+		[[ "$if_lan" == "br0.$((10#$vid))" ]] || error "la VLAN $vid té una interfície no vàlida a la base de dades ('$if_lan')"
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT vlan.vid, lan.ip_xarxa, lan.ip_gateway, lan.if_lan FROM vlan JOIN lan ON vlan.lan_id = lan.id;")
+	while IFS='|' read -r interface vlan_untag vlans_tag; do
+		[[ -z "$interface" ]] && continue
+		[[ "$vlan_untag" == "0" ]] || es_vid "$vlan_untag" || error "el port $interface té una VLAN sense etiqueta no vàlida ('$vlan_untag')"
+		es_tags "$vlans_tag" || error "el port $interface té unes VLAN etiquetades no vàlides ('$vlans_tag')"
+	done < <(sqlite3 "$DIR_BD/$BD" "SELECT interface, vlan_untag, vlans_tag FROM bridge_ports;")
+
 	###########################
 	###  Vlans
 	###########################
@@ -46,14 +63,20 @@ fnc_lan_iniciar() {
 			bridge vlan add dev br0 vid $vlan_untag self
 		fi
 		if [ "$vlans_tag" != "0" ]; then
-			for CAMP in ${vlans_tag//,/ }; do
+			for CAMP in $(expandeix_tags "$vlans_tag"); do
 				bridge vlan add dev $interface vid $CAMP
 				bridge vlan add dev br0 vid $CAMP self
 			done
 		fi
 	done
-	
-	
+
+	# El TFTP dels switchs escolta a 10.0.1.1: si no havia pogut arrencar, ara ja pot
+	if systemctl cat tftpd-hpa.service >/dev/null 2>&1 && ! systemctl is-active --quiet tftpd-hpa; then
+		systemctl restart tftpd-hpa || echo "Avís: tftpd-hpa no ha arrencat (journalctl -u tftpd-hpa)"
+	fi
+
+	echo "LAN iniciada"
+	return 0
 }
 
 ######################################################################
@@ -68,5 +91,5 @@ fnc_lan_aturar() {
 	###  Vlans
 	###########################
 	
-	ip l d name br0 type bridge vlan_filtering 1
+	ip l d name br0 type bridge vlan_filtering 1 && echo "LAN aturada"
 }

@@ -26,7 +26,7 @@ if [[ $SRV_OK -eq 1 ]]; then
 		;;
 	aturar)
 		SORTIDA="$(ordre "wan aturar")"
-		RESULTAT="$(avis_ordre "$SORTIDA" "WAN detenida" "Se ha devuelto el control de la red a NetworkManager." "No se ha detenido la WAN")"
+		RESULTAT="$(avis_ordre "$SORTIDA" "WAN detenida" "Se ha quitado la configuración de la WAN y su cortafuegos (si el equipo tiene NetworkManager, vuelve a controlar la red)." "No se ha detenido la WAN")"
 		;;
 	configurar)
 		mode="$(param mode)"
@@ -98,7 +98,7 @@ cat <<EOF
   <div class="accions">
 EOF
 boto_accio "$URL" iniciar "Iniciar WAN" iniciar
-boto_accio "$URL" aturar "Detener WAN" aturar "Detener la WAN corta la salida a Internet y reactiva NetworkManager. ¿Continuar?"
+boto_accio "$URL" aturar "Detener WAN" aturar "Detener la WAN corta la salida a Internet (y reactiva NetworkManager si está instalado). ¿Continuar?"
 boto_accio "$URL" estat "Actualizar estado" ""
 cat <<EOF
   </div>

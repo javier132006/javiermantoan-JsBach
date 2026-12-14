@@ -14,6 +14,17 @@ RESULTAT=""
 # Treu les línies de depuració «fnc_...» de la sortida d'un script
 neta() { echo "$1" | grep -v '^fnc_'; }
 
+# Mateixos caràcters que accepta el script (SW_CRED_OK a scripts/switchs/switchs_config)
+SW_CRED_OK='^[A-Za-z0-9._@#%+!:,-]+$'
+# cred_valida <usuari> <pass> <enable>  (buit o "-" = sense valor; pass buida = es manté)
+cred_valida() {
+	local v
+	for v in "$@"; do
+		[[ -z "$v" || "$v" == "-" ]] && continue
+		[[ "$v" =~ $SW_CRED_OK ]] || return 1
+	done
+}
+
 # resultat_ordre <sortida> <titol ok> <titol error>
 resultat_ordre() {
 	local motiu net
@@ -39,6 +50,9 @@ if [[ $SRV_OK -eq 1 && -n "$comand" ]]; then
 			RESULTAT="$(avis error "Nombre no válido" "Solo letras, números, _ y -")"
 		elif ! es_ip "$ip"; then
 			RESULTAT="$(avis error "IP no válida" "Ejemplo: 10.0.1.2")"
+		elif [[ "$cred" == "propies" ]] && ! cred_valida "$usuari" "$pass" "$enable"; then
+			# La orden viaja como una línea separada por espacios: un espacio partiría el valor en dos
+			RESULTAT="$(avis error "Credenciales no válidas" "Usuario y contraseñas: solo letras, números y . _ @ # % + ! : , - (sin espacios)")"
 		else
 			if [[ "$cred" == "propies" ]]; then
 				[[ "$comand" == "editar" && -z "$pass" ]] && pass="="

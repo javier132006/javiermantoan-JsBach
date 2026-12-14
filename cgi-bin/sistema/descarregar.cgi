@@ -1,18 +1,23 @@
 #!/bin/bash
 ######################################################################
 ###  Descarrega una còpia de seguretat (només lectura)
+###  Les còpies només les pot llegir root (porten les contrasenyes dels
+###  switchs): es demanen al servei jsbach_srv, que les envia en base64.
 ######################################################################
 
-source /usr/local/JSBach/scripts/utils/variables.conf
+source "$(dirname "$0")/../utils/comu.sh"
 
-nom="$(echo "$QUERY_STRING" | sed -n 's/^.*nom=\([^&]*\).*$/\1/p')"
+nom="$(param nom)"
+dades=""
+if es_nom_copia_web "$nom"; then
+	dades="$(ordre "copies descarregar $nom")"
+fi
 
-if [[ "$nom" =~ ^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\.tar\.gz$ && -r "$DIR_COPIES_DADES/$nom" ]]; then
+if [[ -n "$dades" && "$dades" =~ ^[A-Za-z0-9+/=]+$ ]]; then
 	echo "Content-Type: application/gzip"
 	echo "Content-Disposition: attachment; filename=\"jsbach-$nom\""
-	echo "Content-Length: $(stat -c %s "$DIR_COPIES_DADES/$nom")"
 	echo ""
-	cat "$DIR_COPIES_DADES/$nom"
+	base64 -d <<< "$dades"
 else
 	echo "Status: 404 Not Found"
 	echo "Content-Type: text/plain; charset=utf-8"

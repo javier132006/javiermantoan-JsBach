@@ -12,15 +12,73 @@ fnc_wan_dhcpcd_pids() { # <interfície> -> pids del dhcpcd d'aquesta interfície
 fnc_wan_atura_dhcpcd() { # <interfície>
 	local i p
 	fnc_wan_dhcpcd_pids "$1" >/dev/null || return 0
-	timeout 10 dhcpcd -k "$1" >/dev/null 2>&1 # allibera la IP
+	# -4 com en iniciar: el socket de control és el d'IPv4 (<interfície>-4.sock)
+	timeout 10 dhcpcd -4 -k "$1" >/dev/null 2>&1 # allibera la IP
 	for ((i = 0; i < 10; i++)); do fnc_wan_dhcpcd_pids "$1" >/dev/null || return 0; sleep 0.5; done
-	timeout 5 dhcpcd -x "$1" >/dev/null 2>&1 # surt sense alliberar
+	timeout 5 dhcpcd -4 -x "$1" >/dev/null 2>&1 # surt sense alliberar
 	sleep 1
 	fnc_wan_dhcpcd_pids "$1" >/dev/null || return 0
 	echo "Avís: dhcpcd no es tancava; s'atura per la força"
 	for p in $(fnc_wan_dhcpcd_pids "$1"); do pkill -TERM -P "$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; done
 	sleep 1
 	for p in $(fnc_wan_dhcpcd_pids "$1"); do pkill -KILL -P "$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null; done
+	# Si el dhcpcd s'ha hagut de matar, no ha tret la IP ni les rutes: es treuen a mà
+	ip -4 addr flush dev "$1" 2>/dev/null
+	ip -4 route flush dev "$1" 2>/dev/null
+	return 0
+}
+
+######################################################################
+###  NetworkManager (si està instal·lat: en un servidor no n'hi ha)
+######################################################################
+fnc_wan_hi_ha_nm() { systemctl cat NetworkManager.service >/dev/null 2>&1; }
+
+fnc_wan_nm() { # <on|off>
+	fnc_wan_hi_ha_nm || return 0
+	if [[ "$1" == "off" ]]; then
+		command -v nmcli >/dev/null && nmcli networking off
+		systemctl stop NetworkManager
+	else
+		systemctl start NetworkManager
+		command -v nmcli >/dev/null && nmcli networking on
+	fi
+}
+
+######################################################################
+###  Tallafocs de la WAN
+###  No s'accepta cap connexió nova que entri per la WAN (web, SSH...):
+###  només respostes, ICMP i el DHCP. Tampoc es reenvia res de la WAN
+###  cap a la LAN si no és una resposta. Cadenes pròpies JSBACH_WAN_*.
+######################################################################
+fnc_wan_tallafocs_on() { # <interfície>
+	local port
+	WAN_PORTS_OBERTS=""
+	[[ -f "$DIR_WAN/tallafocs.conf" ]] && source "$DIR_WAN/tallafocs.conf"
+	fnc_wan_tallafocs_off
+	iptables -N JSBACH_WAN_IN
+	iptables -A JSBACH_WAN_IN -i "$1" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+	iptables -A JSBACH_WAN_IN -i "$1" -p icmp -j ACCEPT
+	iptables -A JSBACH_WAN_IN -i "$1" -p udp --sport 67 --dport 68 -j ACCEPT
+	for port in $WAN_PORTS_OBERTS; do
+		[[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || { echo "Avís: port '$port' de tallafocs.conf no vàlid"; continue; }
+		iptables -A JSBACH_WAN_IN -i "$1" -p tcp --dport "$((10#$port))" -j ACCEPT
+	done
+	iptables -A JSBACH_WAN_IN -i "$1" -j DROP
+	iptables -I INPUT 1 -j JSBACH_WAN_IN
+
+	iptables -N JSBACH_WAN_FWD
+	iptables -A JSBACH_WAN_FWD -i "$1" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+	iptables -A JSBACH_WAN_FWD -i "$1" -j DROP
+	iptables -I FORWARD 1 -j JSBACH_WAN_FWD
+}
+
+fnc_wan_tallafocs_off() {
+	local c
+	for c in INPUT:JSBACH_WAN_IN FORWARD:JSBACH_WAN_FWD; do
+		while iptables -D "${c%%:*}" -j "${c#*:}" 2>/dev/null; do :; done
+		iptables -F "${c#*:}" 2>/dev/null
+		iptables -X "${c#*:}" 2>/dev/null
+	done
 	return 0
 }
 
@@ -43,10 +101,11 @@ fnc_wan_iniciar() {
 	mkdir -p "$DIR_RUN"
 	cp "$DIR_WAN/wan.conf" "$WAN_APLICADA"
 
+	fnc_wan_tallafocs_on "$WAN_INT"
+
 	case "$WAN_MODE" in
 	dhcp)
-		nmcli networking off
-		systemctl stop NetworkManager
+		fnc_wan_nm off
 		sysctl -w net.ipv6.conf.all.disable_ipv6=1
 		sysctl -w net.ipv6.conf.default.disable_ipv6=1
 		# Per si en quedava un d'abans: es comença sempre net, i només IPv4 (IPv6 està desactivat)
@@ -54,8 +113,7 @@ fnc_wan_iniciar() {
 		dhcpcd -4 "$WAN_INT"
 		;;
 	manual)
-		nmcli networking off
-		systemctl stop NetworkManager
+		fnc_wan_nm off
 		sysctl -w net.ipv6.conf.all.disable_ipv6=1
 		sysctl -w net.ipv6.conf.default.disable_ipv6=1
 		ip a a $WAN_IP_MASC dev $WAN_INT
@@ -66,6 +124,7 @@ fnc_wan_iniciar() {
 		resolvectl flush-caches
 		;;
 	esac
+	echo "WAN iniciada ($WAN_MODE, $WAN_INT)"
 }
 
 ######################################################################
@@ -74,21 +133,17 @@ fnc_wan_iniciar() {
 fnc_wan_aturar() {
 	#echo fnc_wan_aturar
 
-	# Les variables WAN_* ja són les de la configuració aplicada (si n'hi ha)
-	if [[ ! -f "$WAN_APLICADA" ]] && systemctl is-active --quiet NetworkManager; then
-		error "la WAN ja està aturada (NetworkManager controla la xarxa)"
-	fi
-	if [[ ! -f "$WAN_APLICADA" ]]; then
-		echo "Avís: no consta amb quina configuració es va iniciar; s'atura amb la configuració guardada ($WAN_INT)"
-	fi
+	# Les variables WAN_* són les de la configuració aplicada ($WAN_APLICADA).
+	# Sense aquest fitxer la WAN no s'ha iniciat (o l'equip s'ha reiniciat sense iniciar-la):
+	# no es toca res, que es podria treure una IP o una ruta que no són de JSBach
+	[[ -f "$WAN_APLICADA" ]] || error "la WAN ja està aturada"
 
 	case "$WAN_MODE" in
 	dhcp)
 		fnc_wan_atura_dhcpcd "$WAN_INT"
 		sysctl -w net.ipv6.conf.all.disable_ipv6=0
 		sysctl -w net.ipv6.conf.default.disable_ipv6=0
-		systemctl start NetworkManager
-		nmcli networking on		
+		fnc_wan_nm on
 		;;
 	manual)
 
@@ -98,10 +153,15 @@ fnc_wan_aturar() {
 		ip l s dev $WAN_INT down
 		sysctl -w net.ipv6.conf.all.disable_ipv6=0
 		sysctl -w net.ipv6.conf.default.disable_ipv6=0
-		systemctl start NetworkManager
-		nmcli networking on
+		fnc_wan_nm on
 		;;
 	esac
 
+	fnc_wan_tallafocs_off
 	rm -f "$WAN_APLICADA"
+	if fnc_wan_hi_ha_nm; then
+		echo "WAN aturada: NetworkManager torna a controlar la xarxa"
+	else
+		echo "WAN aturada"
+	fi
 }

@@ -111,10 +111,11 @@ En **LAN**, pulsa **Iniciar**. Deben aparecer `br0` y `br0.1` con la IP `10.0.1.
 ip -br a show br0.1
 ```
 
-### 3.3 Arrancar el TFTP
+### 3.3 Comprobar el TFTP
+
+Al iniciar la LAN, JSBach arranca `tftpd-hpa` si no estaba en marcha. Compruébalo:
 
 ```bash
-sudo systemctl restart tftpd-hpa
 systemctl is-active tftpd-hpa
 ```
 
@@ -168,12 +169,12 @@ También puedes subir un fichero propio con **Cargar un fichero de configuració
 
 - **Ver qué ha pasado:** página **Registro** de la web (quién ejecutó qué y con qué resultado) o `journalctl -u tftpd-hpa -n 30 --no-pager`.
 - **Volver a lo anterior:** página **Copias** (crear y restaurar copias de seguridad). Antes de cada cambio de configuración se guarda una copia automática.
-- **Dejar el equipo con su red normal:** detén Enrutar, LAN y WAN desde la web; NetworkManager recupera Internet.
+- **Dejar el equipo con su red normal:** detén Enrutar, LAN y WAN desde la web; si el equipo tiene NetworkManager, recupera Internet.
 - **El switch no deja entrar de ninguna manera:** reset de fábrica (botón Reset unos 10 segundos con el switch encendido) y vuelta al paso 2.
 
 ## Pruebas rápidas desde la consola (opcional)
 
 ```bash
-echo "switchs estat" | nc -w5 127.0.0.1 1234
-echo "switchs configurar mostrar" | nc -w5 127.0.0.1 1234
+echo "switchs estat" | sudo nc -U /run/jsbach.sock
+echo "switchs configurar mostrar" | sudo nc -U /run/jsbach.sock
 ```

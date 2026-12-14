@@ -1,5 +1,17 @@
 #!/bin/bash
 
+# Avisa si la sortida a Internet no va per la WAN (el NAT només es fa a la WAN:
+# si la ruta per defecte va per una altra targeta, la LAN no sortirà a Internet)
+fnc_enrutar_avis_ruta() {
+	local dev
+	dev="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
+	if [[ -n "$dev" && "$dev" != "$WAN_INT" ]]; then
+		echo "Avís: la ruta per defecte surt per $dev i no per la WAN ($WAN_INT): la LAN no sortirà a Internet"
+	elif [[ -z "$dev" ]]; then
+		echo "Avís: no hi ha ruta per defecte: la LAN no sortirà a Internet fins que la WAN funcioni"
+	fi
+}
+
 ######################################################################
 ###  Iniciar
 ######################################################################
@@ -8,8 +20,7 @@ fnc_enrutar_iniciar() {
 	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
 
 	if [ "$RESULTAT" = "$ACTIVAT" ]; then
-	    echo "Ja esta actiu"
-	    exit 1
+	    error "l'enrutament ja està actiu"
 	fi
 	
 	source $DIR_WAN/wan.conf
@@ -20,8 +31,9 @@ fnc_enrutar_iniciar() {
 	echo "WAN_INT=$WAN_INT" > "$DIR_RUN/enrutar.aplicada"
 
 	sysctl -w net.ipv4.ip_forward=1
-	iptables -t nat -A POSTROUTING -o  $WAN_INT -j MASQUERADE
-
+	iptables -t nat -A POSTROUTING -o "$WAN_INT" -j MASQUERADE
+	fnc_enrutar_avis_ruta
+	echo "Enrutament iniciat (NAT per $WAN_INT)"
 
 }
 
@@ -33,15 +45,15 @@ fnc_enrutar_aturar() {
 	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
 
 	if [ "$RESULTAT" = "$DESACTIVAT" ]; then
-	    echo "Ja esta desactivat"
-	    exit 1
+	    error "l'enrutament ja està desactivat"
 	fi
 	
 	# Fem servir la interfície amb què es va iniciar (si en consta)
 	source $DIR_WAN/wan.conf
 	[[ -f "$DIR_RUN/enrutar.aplicada" ]] && source "$DIR_RUN/enrutar.aplicada"
 	sysctl -w net.ipv4.ip_forward=0
-	iptables -t nat -D POSTROUTING -o $WAN_INT   -j MASQUERADE
+	iptables -t nat -D POSTROUTING -o "$WAN_INT" -j MASQUERADE
 	rm -f "$DIR_RUN/enrutar.aplicada"
+	echo "Enrutament aturat"
 
 }

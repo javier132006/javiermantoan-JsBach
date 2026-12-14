@@ -11,6 +11,8 @@ fnc_enrutar_estat() {
 	if sysctl -n net.ipv4.ip_forward | grep -q '^1$' && \
 	   iptables -t nat -C POSTROUTING -o $WAN_INT  -j MASQUERADE 2>/dev/null; then
 	    echo "$ACTIVAT"
+	    source "$DIR_ENRUTAR/enrutar_iniciar_aturar"
+	    fnc_enrutar_avis_ruta
 	else
 	    echo "$DESACTIVAT"
 	fi

@@ -1,26 +1,8 @@
 #!/bin/bash
-
-
-/bin/cat << EOM
-
-<html>
-<head>
-<meta http-equiv=Content-Type content="text/html; charset=windows-1252">
-<meta content="MSHTML 6.00.2900.3660" name=GENERATOR> 
-
-EOM
-cat ../utils/styles.css
-/bin/cat << EOM
-
-</head>
-<body>
-<h2>MODEL</h2>
-
-<h4><a href="/jsbach/model/model.cgi?comand=iniciar&" target="body">iniciar</a></h4>
-<h4><a href="/jsbach/model/model.cgi?comand=aturar&" target="body">aturar</a></h4>
-<h4><a href="/jsbach/model/model.cgi?comand=estat&" target="body">estat</a></h4>
-<h4><a href="/jsbach/model/model-configurar.cgi" target="body">configuracio</a></h4>
-</body>
-</html>
-
-EOM
+# Plantilla: el menú de cada mòdul és a pagina_inici (utils/comu.sh).
+# Aquesta pàgina només porta a la pàgina del mòdul.
+echo "Status: 303 See Other"
+echo "Location: /jsbach/model/model.cgi"
+echo "Content-Type: text/plain; charset=utf-8"
+echo ""
+echo "Vegeu /jsbach/model/model.cgi"

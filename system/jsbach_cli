@@ -1,5 +1,8 @@
 #!/bin/bash
 
+# Les ordres arriben de fora: cap * ni ? s'ha d'expandir com a noms de fitxer
+set -f
+
 source /usr/local/JSBach/scripts/utils/variables.conf
 
 
@@ -31,10 +34,12 @@ fnc_amaga_secrets() {
 	fi
 }
 
-# fnc_registre <usuari> <ordre> <sortida>
+# fnc_registre <usuari> <ordre> <sortida> <codi de sortida>
 fnc_registre() {
 	local resultat
 	resultat="$(echo "$3" | grep -m1 '^Error:')"
+	# Un script que s'avorta sense escriure «Error:» no pot quedar com a OK
+	[[ -z "$resultat" && "${4:-0}" -ne 0 ]] && resultat="Error: l'ordre ha acabat amb el codi $4"
 	[[ -z "$resultat" ]] && resultat="OK"
 	mkdir -p "$DIR_REGISTRE"
 	echo "$(date '+%Y-%m-%d %H:%M:%S')|$1|${2//|//}|${resultat//|//}" >> "$FITXER_REGISTRE"
@@ -58,7 +63,7 @@ fnc_actualitza_actius() { # <modul> <iniciar|aturar> <sortida>
 ###  MAIN
 ######################################################################
 
-read ordre
+IFS= read -r ordre
 
 # Usuari opcional al davant: "@usuari ordre..." (la web hi posa l'usuari que ha entrat)
 Usuari="cli"
@@ -70,64 +75,78 @@ if [[ "$ordre" == @* ]]; then
 fi
 
 if [[ -n $ordre ]]; then
-	Comando=$(echo $ordre | awk '{print $1}')
-	Arguments=$(echo $ordre | awk '{for (i=2; i<=NF; ++i)  printf "%s ", $i }')
-	ordre_neta="$(echo $ordre)"
+	read -r -a Paraules <<< "$ordre"
+	Comando="${Paraules[0]}"
+	Arguments=("${Paraules[@]:1}")
+	ordre_neta="${Paraules[*]}"
 
 	# Còpia de seguretat automàtica abans de canviar la configuració
 	if [[ "$ordre_neta" =~ ^(wan|lan)\ +configurar\ .*(guardar|modificar|esborrar) ]] ||
 		[[ "$ordre_neta" =~ ^switchs\ +configurar\ +(guardar|editar|esborrar)( |$) ]]; then
-		"$DIR_COPIES/copies" crear >/dev/null 2>&1
+		"$DIR_COPIES/copies" crear auto >/dev/null 2>&1
 	fi
 
+	fnc_executa() {
+		case "$Comando" in
+		"prompt")
+			echo "$PROMPT""_v""$VERSIO"
+			;;
+		"wan")
+			"$DIR_WAN/wan" "${Arguments[@]}"
+			;;
+		"enrutar")
+			"$DIR_ENRUTAR/enrutar" "${Arguments[@]}"
+			;;
+		"lan")
+			"$DIR_LAN/lan" "${Arguments[@]}"
+			;;
+		"copies")
+			"$DIR_COPIES/copies" "${Arguments[@]}"
+			;;
+		"switchs")
+			if [[ "${Arguments[0]} ${Arguments[1]}" == "configurar carregar" && ${#Arguments[@]} -ge 4 ]]; then
+				# El fitxer (base64) pot passar del límit d'un argument (128 KB): va per l'entrada
+				printf '%s' "${Arguments[3]}" | "$DIR_SWITCHS/switchs" configurar carregar "${Arguments[2]}" -
+			else
+				"$DIR_SWITCHS/switchs" "${Arguments[@]}"
+			fi
+			;;
+		"registre")
+			# registre [n]: últimes n ordres registrades (per defecte 100)
+			n="${Arguments[0]}"
+			[[ "$n" =~ ^[0-9]{1,4}$ ]] || n=100
+			[[ -f "$FITXER_REGISTRE" ]] && tail -n "$n" "$FITXER_REGISTRE"
+			;;
+		"arrencada")
+			# Mòduls que s'iniciaran en arrencar l'equip
+			[[ -f "$FITXER_ACTIUS" ]] && cat "$FITXER_ACTIUS"
+			;;
+		#nova funcio
+		"help")
+			echo "$MSG"
+			;;
+		*)
+			echo "$MSG_ERROR"
+			;;
+		esac
+	}
+
 	# La sortida va a un fitxer temporal (no a una canonada) perquè un procés que
-	# quede en segon pla, com dhcpcd, no deixe la connexió penjada
+	# quede en segon pla, com dhcpcd, no deixe la connexió penjada.
+	# Les ordres que canvien coses també mostren els errors (stderr) de les eines (ip, bridge...)
 	Sortida_tmp="$(mktemp)"
-	{
-	case "$Comando" in
-	"prompt")
-		echo "$PROMPT""_v""$VERSIO"
-		;;
-	"wan")
-		"$DIR_WAN/wan" $Arguments
-		;;
-	"enrutar")
-		"$DIR_ENRUTAR/enrutar" $Arguments
-		;;
-	"lan")
-		"$DIR_LAN/lan" $Arguments
-		;;
-	"copies")
-		"$DIR_COPIES/copies" $Arguments
-		;;
-	"switchs")
-		"$DIR_SWITCHS/switchs" $Arguments
-		;;
-	"registre")
-		# registre [n]: últimes n ordres registrades (per defecte 100)
-		n="${Arguments%% *}"
-		[[ "$n" =~ ^[0-9]{1,4}$ ]] || n=100
-		[[ -f "$FITXER_REGISTRE" ]] && tail -n "$n" "$FITXER_REGISTRE"
-		;;
-	"arrencada")
-		# Mòduls que s'iniciaran en arrencar l'equip
-		[[ -f "$FITXER_ACTIUS" ]] && cat "$FITXER_ACTIUS"
-		;;
-	#nova funcio
-	"help")
-		echo "$MSG"
-		;;
-	*)
-		echo "$MSG_ERROR"
-		;;
-	esac
-	} > "$Sortida_tmp"
+	if fnc_es_canvi "$ordre_neta"; then
+		fnc_executa > "$Sortida_tmp" 2>&1 < /dev/null
+	else
+		fnc_executa > "$Sortida_tmp" < /dev/null
+	fi
+	Codi=$?
 	Sortida="$(cat "$Sortida_tmp")"
 	rm -f "$Sortida_tmp"
 	[[ -n "$Sortida" ]] && echo "$Sortida"
 
 	if fnc_es_canvi "$ordre_neta"; then
-		fnc_registre "$Usuari" "$(fnc_amaga_secrets "$ordre_neta")" "$Sortida"
+		fnc_registre "$Usuari" "$(fnc_amaga_secrets "$ordre_neta")" "$Sortida" "$Codi"
 		if [[ "$ordre_neta" =~ ^(wan|lan|enrutar)\ +(iniciar|aturar) ]]; then
 			fnc_actualitza_actius "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$Sortida"
 		fi

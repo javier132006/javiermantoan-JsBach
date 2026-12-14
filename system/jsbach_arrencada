@@ -18,3 +18,9 @@ for modul in wan lan enrutar; do
 	# Passa per jsbach_cli perquè quede al registre (usuari "arrencada")
 	echo "@arrencada $modul iniciar" | "$DIR_SYSTEM/jsbach_cli"
 done
+
+# El TFTP dels switchs escolta a 10.0.1.1: si no ha pogut arrencar abans que la LAN, ara sí
+if systemctl cat tftpd-hpa.service >/dev/null 2>&1 && ! systemctl is-active --quiet tftpd-hpa; then
+	echo "Reiniciant tftpd-hpa..."
+	systemctl restart tftpd-hpa
+fi

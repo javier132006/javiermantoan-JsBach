@@ -79,23 +79,19 @@ fnc_switchs_ip_num() {
 fnc_switchs_validar_ip() {
 	local ip=$1 nom_actual=$2 o xarxa gw prefix ipn xn gwn masc trobada=""
 
-	if ! [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-		echo "Error: la IP ha de tenir el format 10.0.1.2"
+	# es_ip: format a.b.c.d, cada número de 0 a 255 i sense zeros a l'esquerra
+	# (10.0.1.02 seria la mateixa IP que 10.0.1.2 i es saltaria la comprovació de repetides)
+	if ! es_ip "$ip"; then
+		echo "Error: la IP '$ip' no és vàlida: ha de tenir el format 10.0.1.2 (números de 0 a 255, sense zeros a l'esquerra)"
 		return 1
 	fi
-	for o in ${ip//./ }; do
-		if (( 10#$o > 255 )); then
-			echo "Error: la IP $ip no és correcta, cada número ha de ser de 0 a 255"
-			return 1
-		fi
-	done
 
 	# Ha d'estar dins d'una de les xarxes LAN de la base de dades
 	ipn=$(fnc_switchs_ip_num "$ip")
 	while IFS='|' read -r xarxa gw; do
 		[ -z "$xarxa" ] && continue
-		prefix=${xarxa#*/}
-		[[ "$prefix" =~ ^[0-9]+$ ]] || continue
+		es_cidr "$xarxa" || continue
+		prefix=$((10#${xarxa#*/}))
 		masc=$(( prefix == 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF ))
 		xn=$(fnc_switchs_ip_num "${xarxa%/*}")
 		if (( (ipn & masc) == (xn & masc) )); then
@@ -137,6 +133,14 @@ fnc_switchs_validar_cred() {
 		echo "Error: $1 només pot tenir lletres, números i aquests símbols: . _ @ # % + ! : , -"
 		return 1
 	fi
+}
+
+# Després de la IP ve el tipus (opcional) i les credencials: una paraula que no és
+# ni un tipus ni defecte/propies/mantenir és un tipus que no se sap gestionar
+fnc_switchs_validar_tipus() {
+	[[ -z "$1" || "$1" =~ ^(defecte|propies|mantenir)$ ]] && return 0
+	echo "Error: el tipus de switch '$1' no es pot gestionar (tipus: tplink | cisco)"
+	return 1
 }
 
 # Avisa (sense aturar res) si el switch no respon al ping
@@ -192,6 +196,27 @@ fnc_switchs_comprovar_tftp() {
 		echo "Error: aquest PC no té la IP $SW_TFTP_IP, que és on el switch busca el servidor TFTP"
 		return 1
 	fi
+	fnc_switchs_tallafocs_tftp
+}
+
+# Només els switchs de la llista poden parlar amb el servidor TFTP (UDP 69).
+# Cadena pròpia JSBACH_TFTP, que es refà abans de cada còpia.
+fnc_switchs_tallafocs_tftp() {
+	local ip_sw
+	command -v iptables >/dev/null && [ -f "$SW_LLISTA" ] || return 0
+	iptables -N JSBACH_TFTP 2>/dev/null || iptables -F JSBACH_TFTP
+	iptables -C INPUT -p udp --dport 69 -j JSBACH_TFTP 2>/dev/null ||
+		iptables -I INPUT 1 -p udp --dport 69 -j JSBACH_TFTP
+	while IFS='|' read -r _ ip_sw _; do
+		es_ip "$ip_sw" && iptables -A JSBACH_TFTP -s "$ip_sw" -j RETURN
+	done < "$SW_LLISTA"
+	iptables -A JSBACH_TFTP -j DROP
+}
+
+# Nom de fitxer impossible d'endevinar per a cada còpia per TFTP: <nom>-<aleatori>.conf
+# (així un equip de la LAN no pot llegir ni enviar la configuració d'un switch)
+fnc_switchs_nom_tftp() {
+	echo "$1-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n').conf"
 }
 
 # Obre una sessió telnet amb el switch $1 i hi envia les ordres que
@@ -333,6 +358,7 @@ fnc_switchs_config_guardar() {
 		tipus=$1
 		shift
 	fi
+	fnc_switchs_validar_tipus "$1" || exit 1
 
 	fnc_switchs_validar_ip "$ip" || exit 1
 	fnc_switchs_llegir_cred "${1:-defecte}" nou "${@:2}" || exit 1
@@ -383,6 +409,7 @@ fnc_switchs_config_editar() {
 		tipus=$1
 		shift
 	fi
+	fnc_switchs_validar_tipus "$1" || exit 1
 
 	fnc_switchs_validar_ip "$ip" "$nom" || exit 1
 	fnc_switchs_llegir_cred "${1:-mantenir}" editar "${@:2}" || exit 1
@@ -512,15 +539,16 @@ fnc_switchs_config_salvar_conf() {
 fnc_switchs_salvar_conf_tftp() {
 	fnc_switchs_comprovar_tftp || exit 1
 
-	fitxer_tftp="$SW_TFTP_DIR/$nom.conf"
-	# S'esborra el que hi hagués, així el TFTP el crea de nou (--create)
-	# i sabem segur que el que hi ha després és el que acaba d'enviar el switch
-	rm -f "$fitxer_tftp"
+	# Nom aleatori: el TFTP el crea de nou (--create) i ningú més el pot endevinar
+	nom_tftp="$(fnc_switchs_nom_tftp "$nom")"
+	fitxer_tftp="$SW_TFTP_DIR/$nom_tftp"
+	rm -f "$SW_TFTP_DIR/$nom.conf" # fitxer d'una versió anterior
 
-	ordre="copy startup-config tftp ip-address $SW_TFTP_IP filename $nom.conf"
+	ordre="copy startup-config tftp ip-address $SW_TFTP_IP filename $nom_tftp"
 	resposta=$(echo "$ordre" | SW_ESPERAR_FITXER="$fitxer_tftp" fnc_switchs_telnet "$ip")
 
 	if [ ! -s "$fitxer_tftp" ]; then
+		rm -f "$fitxer_tftp"
 		echo "Error: el switch $nom ($ip) no ha enviat la configuració per TFTP"
 		echo ""
 		echo "Resposta del switch:"
@@ -528,13 +556,14 @@ fnc_switchs_salvar_conf_tftp() {
 		exit 1
 	fi
 
-	# Es treuen els \r i els bytes nuls (el TP-Link n'afegeix un al final)
-	# i es desa a la carpeta de configuracions
+	# Es treuen els \r i els bytes nuls (el TP-Link n'afegeix un al final),
+	# es desa a la carpeta de configuracions (només root) i es treu del TFTP
 	tr -d '\r\000' < "$fitxer_tftp" | sed '${/^$/d}' > "$SW_DIR_CONFS/$nom.conf"
-	chmod 644 "$SW_DIR_CONFS/$nom.conf"
+	rm -f "$fitxer_tftp"
+	chmod 600 "$SW_DIR_CONFS/$nom.conf"
 
 	echo "Configuració de $nom ($ip) rebuda per TFTP ($(wc -l < "$SW_DIR_CONFS/$nom.conf") línies)"
-	echo "Desada a $SW_DIR_CONFS/$nom.conf (i a $fitxer_tftp)"
+	echo "Desada a $SW_DIR_CONFS/$nom.conf"
 	echo ""
 	cat "$SW_DIR_CONFS/$nom.conf"
 }
@@ -551,13 +580,17 @@ fnc_switchs_salvar_conf_tftp() {
 fnc_switchs_enviar_conf_tftp() {
 	fnc_switchs_comprovar_tftp || exit 1
 
-	fitxer_tftp="$SW_TFTP_DIR/$nom.conf"
-	# El tftpd-hpa només serveix fitxers que tothom pot llegir
+	# Nom aleatori i només mentre dura la còpia
+	# (el tftpd-hpa només serveix fitxers que tothom pot llegir)
+	nom_tftp="$(fnc_switchs_nom_tftp "$nom")"
+	fitxer_tftp="$SW_TFTP_DIR/$nom_tftp"
+	rm -f "$SW_TFTP_DIR/$nom.conf" # fitxer d'una versió anterior
 	cp "$fitxer" "$fitxer_tftp"
 	chmod 644 "$fitxer_tftp"
 
-	ordre="copy tftp startup-config ip-address $SW_TFTP_IP filename $nom.conf"
+	ordre="copy tftp startup-config ip-address $SW_TFTP_IP filename $nom_tftp"
 	resposta=$(echo "$ordre" | SW_ESPERA_FINAL="$SW_ESPERA_TFTP" fnc_switchs_telnet "$ip")
+	rm -f "$fitxer_tftp"
 
 	# Resposta del switch des de l'ordre de còpia
 	copia=$(awk -v o="$ordre" 'index($0, o) { d = 1; next } d' <<< "$resposta")
@@ -635,10 +668,15 @@ fnc_switchs_config_enviar_conf() {
 		fi
 	fi
 
-	if [[ -n "$confirmat" ]]; then
-		echo "Configuració enviada a $nom ($ip) i desada com a startup-config"
-	else
+	# Línies de la configuració que el switch ha rebutjat
+	rebutjades=$(grep -cE '^[[:space:]]*% ?(Invalid|Incomplete|Ambiguous)' <<< "$resposta")
+
+	if [[ -z "$confirmat" ]]; then
 		echo "Error: el switch $nom ($ip) no ha confirmat que hagi desat la configuració"
+	elif (( rebutjades > 0 )); then
+		echo "Error: el switch $nom ($ip) ha rebutjat $rebutjades línies de la configuració (% Invalid / Incomplete / Ambiguous); la resta s'ha aplicat i desat. Mira la resposta de sota."
+	else
+		echo "Configuració enviada a $nom ($ip) i desada com a startup-config"
 	fi
 	echo ""
 	echo "$resposta"
@@ -716,6 +754,13 @@ fnc_switchs_config_carregar() {
 
 	nom=$1
 	dades=$2
+	# "-": les dades arriben per l'entrada (jsbach_cli ho fa així, perquè un
+	# fitxer gran no cap en un sol argument)
+	[[ "$dades" == "-" ]] && dades=$(cat)
+	if (( ${#dades} > SW_MIDA_MAX * 4 / 3 + 8 )); then
+		echo "Error: el fitxer és massa gran (màxim $((SW_MIDA_MAX / 1024)) KB)"
+		exit 1
+	fi
 
 	if [ -z "$(fnc_switchs_linia "$nom")" ]; then
 		echo "Error: el switch $nom no és a la llista"
@@ -757,7 +802,7 @@ fnc_switchs_config_carregar() {
 		exit 1
 	fi
 
-	chmod 644 "$tmp"
+	chmod 600 "$tmp"
 	mv "$tmp" "$SW_DIR_CONFS/$nom.conf"
 
 	linies=$(wc -l < "$SW_DIR_CONFS/$nom.conf")
