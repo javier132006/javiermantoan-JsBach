@@ -23,10 +23,10 @@ fnc_lan_configurar() {
 
 	case "$OPCIO_1" in
 	vlan)
-		fnc_lan_config_vlan $@
+		fnc_lan_config_vlan "$@"
 		;;
 	bridge)
-		fnc_lan_config_bridge $@
+		fnc_lan_config_bridge "$@"
 		;;
 	*)
 		echo "$MSG"
@@ -54,19 +54,19 @@ fnc_lan_config_vlan() {
 	case "$OPCIO_1" in
 	guardar)
 		source "$DIR_LAN/lan_config_vlan"
-		fnc_lan_config_vlan_guardar $@
+		fnc_lan_config_vlan_guardar "$@"
 		;;
 	esborrar)
 		source "$DIR_LAN/lan_config_vlan"
-		fnc_lan_config_vlan_esborrar $@
+		fnc_lan_config_vlan_esborrar "$@"
 		;;
 	modificar)
 		source "$DIR_LAN/lan_config_vlan"
-		fnc_lan_config_vlan_modificar $@
+		fnc_lan_config_vlan_modificar "$@"
 		;;
 	mostrar)
 		source "$DIR_LAN/lan_config_vlan"
-		fnc_lan_config_vlan_mostrar $@
+		fnc_lan_config_vlan_mostrar "$@"
 		;;
 	*)
 		echo "$MSG"
@@ -94,19 +94,19 @@ fnc_lan_config_bridge() {
 	case "$OPCIO_1" in
 	guardar)
 		source "$DIR_LAN/lan_config_bridge"
-		fnc_lan_config_bridge_guardar $@
+		fnc_lan_config_bridge_guardar "$@"
 		;;
 	esborrar)
 		source "$DIR_LAN/lan_config_bridge"
-		fnc_lan_config_bridge_esborrar $@
+		fnc_lan_config_bridge_esborrar "$@"
 		;;
 	modificar)
 		source "$DIR_LAN/lan_config_bridge"
-		fnc_lan_config_bridge_modificar $@
+		fnc_lan_config_bridge_modificar "$@"
 		;;
 	mostrar)
 		source "$DIR_LAN/lan_config_bridge"
-		fnc_lan_config_bridge_mostrar $@
+		fnc_lan_config_bridge_mostrar "$@"
 		;;
 	*)
 		echo "$MSG"
@@ -137,18 +137,18 @@ shift
 case "$OPCIO_1" in
 iniciar)
 	source "$DIR_LAN/lan_iniciar_aturar"
-	fnc_lan_iniciar $@
+	fnc_lan_iniciar "$@"
 	;;
 aturar)
 	source "$DIR_LAN/lan_iniciar_aturar"
-	fnc_lan_aturar $@
+	fnc_lan_aturar "$@"
 	;;
 configurar)
-	fnc_lan_configurar $@
+	fnc_lan_configurar "$@"
 	;;
 estat)
 	source "$DIR_LAN/lan_estat"
-	fnc_lan_estat $@
+	fnc_lan_estat "$@"
 	;;
 *)
 	echo "$MSG"

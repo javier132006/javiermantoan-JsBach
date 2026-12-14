@@ -12,12 +12,29 @@ fnc_enrutar_avis_ruta() {
 	fi
 }
 
+# Reenviament LAN -> WAN (i les respostes) explícit, en una cadena pròpia:
+# si el FORWARD té la política DROP (p. ex. amb Docker), el NAT no funcionaria
+fnc_enrutar_forward_on() { # <interfície WAN>
+	fnc_enrutar_forward_off
+	iptables -N JSBACH_FWD
+	iptables -A JSBACH_FWD -i br0+ -o "$1" -j ACCEPT
+	iptables -A JSBACH_FWD -i "$1" -o br0+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+	iptables -I FORWARD 1 -j JSBACH_FWD
+}
+
+fnc_enrutar_forward_off() {
+	while iptables -D FORWARD -j JSBACH_FWD 2>/dev/null; do :; done
+	iptables -F JSBACH_FWD 2>/dev/null
+	iptables -X JSBACH_FWD 2>/dev/null
+	return 0
+}
+
 ######################################################################
 ###  Iniciar
 ######################################################################
 fnc_enrutar_iniciar() {
 
-	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
+	RESULTAT=$("$DIR_ENRUTAR/enrutar" estat 2>/dev/null | sed -n 1p)
 
 	if [ "$RESULTAT" = "$ACTIVAT" ]; then
 	    error "l'enrutament ja està actiu"
@@ -32,6 +49,7 @@ fnc_enrutar_iniciar() {
 
 	sysctl -w net.ipv4.ip_forward=1
 	iptables -t nat -A POSTROUTING -o "$WAN_INT" -j MASQUERADE
+	fnc_enrutar_forward_on "$WAN_INT"
 	fnc_enrutar_avis_ruta
 	echo "Enrutament iniciat (NAT per $WAN_INT)"
 
@@ -42,7 +60,7 @@ fnc_enrutar_iniciar() {
 ######################################################################
 fnc_enrutar_aturar() {
 	
-	RESULTAT=$($DIR_ENRUTAR/enrutar estat| head -n 1)
+	RESULTAT=$("$DIR_ENRUTAR/enrutar" estat 2>/dev/null | sed -n 1p)
 
 	if [ "$RESULTAT" = "$DESACTIVAT" ]; then
 	    error "l'enrutament ja està desactivat"
@@ -53,6 +71,7 @@ fnc_enrutar_aturar() {
 	[[ -f "$DIR_RUN/enrutar.aplicada" ]] && source "$DIR_RUN/enrutar.aplicada"
 	sysctl -w net.ipv4.ip_forward=0
 	iptables -t nat -D POSTROUTING -o "$WAN_INT" -j MASQUERADE
+	fnc_enrutar_forward_off
 	rm -f "$DIR_RUN/enrutar.aplicada"
 	echo "Enrutament aturat"
 

@@ -167,11 +167,21 @@ fnc_switchs_comprovar_telnet() {
 	return 1
 }
 
-# Espera (com a màxim $2 segons) que el fitxer $1 existeixi i deixi de créixer
+# Fitxer que ha enviat el switch per TFTP: <base> o <base>.cfg
+# (alguns TP-Link afegeixen .cfg al nom que se'ls diu). Res si no n'hi ha cap.
+fnc_switchs_fitxer_rebut() {
+	local f
+	for f in "$1" "$1.cfg"; do
+		[ -s "$f" ] && { echo "$f"; return 0; }
+	done
+	return 1
+}
+
+# Espera (com a màxim $2 segons) que arribi el fitxer $1 (o $1.cfg) i deixi de créixer
 fnc_switchs_esperar_fitxer() {
-	local fitxer=$1 max=$2 t=0 mida ant=-1
+	local base=$1 max=$2 t=0 mida ant=-1 fitxer
 	while (( t < max * 2 )); do
-		if [ -s "$fitxer" ]; then
+		if fitxer=$(fnc_switchs_fitxer_rebut "$base"); then
 			mida=$(stat -c %s "$fitxer")
 			(( mida == ant )) && return 0
 			ant=$mida
@@ -213,10 +223,19 @@ fnc_switchs_tallafocs_tftp() {
 	iptables -A JSBACH_TFTP -j DROP
 }
 
-# Nom de fitxer impossible d'endevinar per a cada còpia per TFTP: <nom>-<aleatori>.conf
-# (així un equip de la LAN no pot llegir ni enviar la configuració d'un switch)
+# Treu de la carpeta del TFTP els fitxers que hagin quedat d'aquest switch:
+# el d'una versió anterior (<nom>.conf) i els d'una còpia que no va acabar
+fnc_switchs_neteja_tftp() {
+	rm -f "$SW_TFTP_DIR/$1.conf"
+	find "$SW_TFTP_DIR" -maxdepth 1 -type f -regextype posix-extended \
+		-regex ".*/$1-[0-9a-f]{16}(\.cfg)?" -mmin +1 -delete 2>/dev/null
+}
+
+# Nom de fitxer impossible d'endevinar per a cada còpia per TFTP: <nom>-<aleatori>
+# (així un equip de la LAN no pot llegir ni enviar la configuració d'un switch).
+# Sense extensió: si el switch hi afegeix .cfg, es busca amb i sense.
 fnc_switchs_nom_tftp() {
-	echo "$1-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n').conf"
+	echo "$1-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 }
 
 # Obre una sessió telnet amb el switch $1 i hi envia les ordres que
@@ -470,7 +489,9 @@ fnc_switchs_config_esborrar() {
 	fi
 
 	awk -F'|' -v n="$nom" '$1 != n' "$SW_LLISTA" | fnc_switchs_reescriure_llista
-	echo "Switch $nom eliminat de la llista"
+	# La configuració desada també: un switch nou amb el mateix nom no l'ha d'heretar
+	rm -f "$SW_DIR_CONFS/$nom.conf"
+	echo "Switch $nom eliminat de la llista (i la seva configuració desada)"
 }
 
 ######################################################################
@@ -542,13 +563,14 @@ fnc_switchs_salvar_conf_tftp() {
 	# Nom aleatori: el TFTP el crea de nou (--create) i ningú més el pot endevinar
 	nom_tftp="$(fnc_switchs_nom_tftp "$nom")"
 	fitxer_tftp="$SW_TFTP_DIR/$nom_tftp"
-	rm -f "$SW_TFTP_DIR/$nom.conf" # fitxer d'una versió anterior
+	fnc_switchs_neteja_tftp "$nom"
 
 	ordre="copy startup-config tftp ip-address $SW_TFTP_IP filename $nom_tftp"
 	resposta=$(echo "$ordre" | SW_ESPERAR_FITXER="$fitxer_tftp" fnc_switchs_telnet "$ip")
 
-	if [ ! -s "$fitxer_tftp" ]; then
-		rm -f "$fitxer_tftp"
+	rebut=$(fnc_switchs_fitxer_rebut "$fitxer_tftp")
+	if [ -z "$rebut" ]; then
+		rm -f "$fitxer_tftp" "$fitxer_tftp.cfg"
 		echo "Error: el switch $nom ($ip) no ha enviat la configuració per TFTP"
 		echo ""
 		echo "Resposta del switch:"
@@ -558,8 +580,8 @@ fnc_switchs_salvar_conf_tftp() {
 
 	# Es treuen els \r i els bytes nuls (el TP-Link n'afegeix un al final),
 	# es desa a la carpeta de configuracions (només root) i es treu del TFTP
-	tr -d '\r\000' < "$fitxer_tftp" | sed '${/^$/d}' > "$SW_DIR_CONFS/$nom.conf"
-	rm -f "$fitxer_tftp"
+	tr -d '\r\000' < "$rebut" | sed '${/^$/d}' > "$SW_DIR_CONFS/$nom.conf"
+	rm -f "$fitxer_tftp" "$fitxer_tftp.cfg"
 	chmod 600 "$SW_DIR_CONFS/$nom.conf"
 
 	echo "Configuració de $nom ($ip) rebuda per TFTP ($(wc -l < "$SW_DIR_CONFS/$nom.conf") línies)"
@@ -584,13 +606,15 @@ fnc_switchs_enviar_conf_tftp() {
 	# (el tftpd-hpa només serveix fitxers que tothom pot llegir)
 	nom_tftp="$(fnc_switchs_nom_tftp "$nom")"
 	fitxer_tftp="$SW_TFTP_DIR/$nom_tftp"
-	rm -f "$SW_TFTP_DIR/$nom.conf" # fitxer d'una versió anterior
+	fnc_switchs_neteja_tftp "$nom"
+	# Amb i sense .cfg, per si el switch l'afegeix al nom
 	cp "$fitxer" "$fitxer_tftp"
-	chmod 644 "$fitxer_tftp"
+	cp "$fitxer" "$fitxer_tftp.cfg"
+	chmod 644 "$fitxer_tftp" "$fitxer_tftp.cfg"
 
 	ordre="copy tftp startup-config ip-address $SW_TFTP_IP filename $nom_tftp"
 	resposta=$(echo "$ordre" | SW_ESPERA_FINAL="$SW_ESPERA_TFTP" fnc_switchs_telnet "$ip")
-	rm -f "$fitxer_tftp"
+	rm -f "$fitxer_tftp" "$fitxer_tftp.cfg"
 
 	# Resposta del switch des de l'ordre de còpia
 	copia=$(awk -v o="$ordre" 'index($0, o) { d = 1; next } d' <<< "$resposta")

@@ -6,6 +6,8 @@ Herramienta para convertir un PC con Linux en un router y administrarlo desde un
 
 ## Instalación
 
+> Guía paso a paso para una máquina recién instalada: [INSTALACION_LIMPIA.md](INSTALACION_LIMPIA.md).
+
 ```bash
 git clone https://github.com/javier132006/javiermantoan-JsBach.git
 cd javiermantoan-JsBach
@@ -53,7 +55,7 @@ Cada función es un **módulo** con las órdenes `iniciar`, `aturar` (detener), 
 
 | Módulo | Qué hace |
 |--------|----------|
-| `wan` | Conexión a Internet por DHCP o con IP fija. Al iniciarla, JSBach toma el control de la red en lugar de NetworkManager. |
+| `wan` | Conexión a Internet por DHCP o con IP fija. JSBach controla la red en lugar de NetworkManager (ver abajo). |
 | `lan` | Red interna sobre el bridge `br0`: VLAN (red y puerta de enlace) y puertos físicos con VLAN sin etiqueta y etiquetadas. |
 | `enrutar` | Reenvío de paquetes IPv4 y NAT (`MASQUERADE`) para que la LAN salga a Internet por la WAN. |
 | `switchs` | Switchs TP-Link (y Cisco) por telnet: lista de switchs, y guardar, descargar, cargar y enviar su configuración por TFTP. |
@@ -98,6 +100,10 @@ registre 20
 - **Parar lo que se inició:** al detener la WAN o el enrutamiento se deshace la configuración con la que se iniciaron, aunque después se haya cambiado.
 - **Sin dobles:** no se puede iniciar algo que ya está en marcha ni detener algo parado.
 - **Copias automáticas:** antes de cada cambio de configuración se guarda una copia (se conservan las 10 últimas).
+- **NetworkManager:** en Ubuntu Desktop, NetworkManager se quedaría la WAN por DHCP y sacaría los puertos del bridge. El instalador lo desactiva al arrancar el equipo y JSBach lo detiene al iniciar la WAN o la LAN; detener la WAN no lo vuelve a arrancar. Para volver a usarlo: `sudo systemctl enable --now NetworkManager NetworkManager-wait-online`. En Ubuntu Server no hay NetworkManager y no se hace nada.
+- **SSH:** `wan iniciar` y `lan iniciar` se niegan si la sesión SSH con la que se administra el equipo pasa por la tarjeta WAN o por un puerto del bridge, porque la cortarían. Si es lo que quieres, desde la consola: `wan iniciar forcar` o `lan iniciar forcar`.
+- **Ubuntu 26.04:** Apache ejecuta los CGI en un entorno aislado (sin `/proc` y con un espacio de nombres propio). Por eso la web habla con el servicio con `socat` (no con `nc`, que AppArmor bloquea ahí) y los datos del equipo del panel (CPU, memoria, carga) los da el servicio (`sistema estat`).
+- **Reinstalar:** los ficheros de configuración que se conservan (`switchs.conf`, `tallafocs.conf`...) reciben las variables nuevas de la versión instalada, sin tocar las que ya tenían.
 - **Reinicios:** al encender el equipo se vuelven a iniciar los módulos que estaban activos, en orden: WAN, LAN y Enrutar.
 
 ## Switchs
@@ -112,7 +118,7 @@ En el switch hay que activar **telnet** y tener un usuario administrador. La IP 
 
 El servidor TFTP es `tftpd-hpa` (`/etc/default/tftpd-hpa`: `10.0.1.1:69`, `/srv/tftp`, opciones `--secure --create`). El instalador activa `net.ipv4.ip_nonlocal_bind` (`/etc/sysctl.d/90-jsbach.conf`) para que arranque aunque la LAN aún no tenga la IP `10.0.1.1`; además, al iniciar la LAN se arranca si no estaba en marcha.
 
-Protección del TFTP: cada copia usa un nombre de fichero aleatorio (`<nombre>-<16 hex>.conf`) que se borra de `/srv/tftp` en cuanto termina, y solo las IP de los switchs de la lista pueden hablar con el puerto UDP 69 (cadena `JSBACH_TFTP` de iptables). Así otro equipo de la LAN no puede leer ni falsificar la configuración de un switch.
+Protección del TFTP: cada copia usa un nombre de fichero aleatorio (`<nombre>-<16 hex>`, o `.cfg` si el switch lo añade) que se borra de `/srv/tftp` en cuanto termina, y solo las IP de los switchs de la lista pueden hablar con el puerto UDP 69 (cadena `JSBACH_TFTP` de iptables). Así otro equipo de la LAN no puede leer ni falsificar la configuración de un switch.
 
 ```
 switchs estat
@@ -130,7 +136,7 @@ Los switchs solo se han probado con un emulador. Con un TL-SG2210MP real hay que
 
 1. Que cada línea enviada por telnet (`texto CR NUL CR LF`) cuenta como **un** Enter.
 2. Si al entrar con un usuario propio sin `enable` el switch queda en `#`; si queda en `>`, no puede ejecutar `copy`.
-3. Que acepta `copy startup-config tftp ip-address <ip> filename <nombre>` y `copy tftp startup-config ...` con nombres de fichero de unos 30 caracteres, y cuánto tarda (JSBach espera como máximo `SW_ESPERA_TFTP` = 20 s).
+3. Que acepta `copy startup-config tftp ip-address <ip> filename <nombre>` y `copy tftp startup-config ...` con nombres de fichero de unos 25 caracteres con `-` (`<switch>-<16 hex>`, sin extensión), y cuánto tarda (JSBach espera como máximo `SW_ESPERA_TFTP` = 20 s). Si el switch añade `.cfg` al nombre, JSBach lo acepta igual: al salvar busca `<nombre>` y `<nombre>.cfg`, y al enviar ofrece los dos.
 4. Los textos de error y de éxito de `copy tftp startup-config`.
 5. Que el inicio de sesión no tarda más que las esperas fijas (`SW_ESPERA` = 1 s por paso).
 6. Que guardar el `startup-config` (y no el `running-config`) es lo que se quiere.

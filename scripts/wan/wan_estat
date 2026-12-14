@@ -23,7 +23,7 @@ fnc_wan_estat() {
 		echo "No es el servidor DNS de la configuracio"
 	elif  ! ping -c 1 -W 2 "$(resolvectl dns| grep $WAN_INT| awk '{print $4}')" &>/dev/null ; then
 		echo "$DESACTIVAT"
-		echo "No respon  el servidor DNS"	
+		echo "No respon el servidor DNS"	
 	else
 		echo "$ACTIVAT"
 	fi

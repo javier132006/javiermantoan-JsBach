@@ -23,7 +23,7 @@ Regla de oro: **con Internet puesto no hay cable del switch, y al revés**. Por 
 sudo /usr/local/JSBach/install/install_jsb -a
 ```
 
-Instala `tftpd-hpa` y `telnet` y escribe `/etc/default/tftpd-hpa` (`10.0.1.1:69`, carpeta `/srv/tftp`). Si al final dice que `tftpd-hpa` no ha arrancado, es normal: aún no existe la IP `10.0.1.1`. Se arreglará en el paso 3.3.
+Instala `tftpd-hpa` y `telnet` y escribe `/etc/default/tftpd-hpa` (`10.0.1.1:69`, carpeta `/srv/tftp`). Gracias a `net.ipv4.ip_nonlocal_bind` (que activa el instalador), `tftpd-hpa` arranca aunque todavía no exista la IP `10.0.1.1`.
 
 Comprueba que ha quedado instalado:
 
@@ -51,7 +51,7 @@ sudo bash -c 'source /usr/local/JSBach/scripts/wan/wan_iniciar_aturar; fnc_wan_a
 
 y vuelve a pulsar Iniciar. (Es el arreglo del `dhcpcd` atascado.)
 
-Cuando ya no necesites Internet, **detén la WAN** (botón Detener) para que NetworkManager recupere la red.
+Cuando ya no necesites Internet, **detén la WAN** (botón Detener). NetworkManager no vuelve a arrancar: desde que se inicia la WAN o la LAN, la red del equipo la controla JSBach.
 
 ---
 
@@ -169,7 +169,7 @@ También puedes subir un fichero propio con **Cargar un fichero de configuració
 
 - **Ver qué ha pasado:** página **Registro** de la web (quién ejecutó qué y con qué resultado) o `journalctl -u tftpd-hpa -n 30 --no-pager`.
 - **Volver a lo anterior:** página **Copias** (crear y restaurar copias de seguridad). Antes de cada cambio de configuración se guarda una copia automática.
-- **Dejar el equipo con su red normal:** detén Enrutar, LAN y WAN desde la web; si el equipo tiene NetworkManager, recupera Internet.
+- **Dejar el equipo con su red normal:** detén Enrutar, LAN y WAN desde la web y vuelve a activar NetworkManager: `sudo systemctl enable --now NetworkManager NetworkManager-wait-online`.
 - **El switch no deja entrar de ninguna manera:** reset de fábrica (botón Reset unos 10 segundos con el switch encendido) y vuelta al paso 2.
 
 ## Pruebas rápidas desde la consola (opcional)

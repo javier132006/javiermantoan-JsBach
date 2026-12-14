@@ -123,6 +123,33 @@ xarxes_solapen() {
 }
 
 ######################################################################
+###  Xarxa de l'equip
+######################################################################
+
+# JSBach porta la xarxa de l'equip: NetworkManager (Ubuntu Desktop) no pot
+# tocar les targetes, o es queda la WAN per DHCP i treu els ports de br0.
+# En un servidor no n'hi ha: no es fa res i no surt cap error de nmcli.
+hi_ha_networkmanager() { systemctl cat NetworkManager.service >/dev/null 2>&1; }
+
+atura_networkmanager() {
+	hi_ha_networkmanager || return 0
+	systemctl is-active --quiet NetworkManager || return 0
+	command -v nmcli >/dev/null && nmcli networking off
+	systemctl stop NetworkManager
+	echo "NetworkManager aturat: JSBach controla la xarxa"
+}
+
+# Interfícies per on passen les sessions SSH obertes ara (una per línia)
+ifaces_ssh() {
+	local peer
+	command -v ss >/dev/null || return 0
+	ss -tnpH state established 2>/dev/null | awk '/"sshd/ { print $4 }' | while read -r peer; do
+		peer="${peer%:*}"; peer="${peer#[}"; peer="${peer%]}"; peer="${peer#::ffff:}"
+		ip route get "$peer" 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
+	done | sort -u
+}
+
+######################################################################
 ###  Errors (només per als scripts: acaben l'execució)
 ######################################################################
 

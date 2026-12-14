@@ -23,10 +23,10 @@ fnc_model_configurar() {
 
 	case "$OPCIO_1" in
 	guardar)
-		fnc_model_config_guardar $@
+		fnc_model_config_guardar "$@"
 		;;
 	mostrar)
-		fnc_model_config_mostrar $@
+		fnc_model_config_mostrar "$@"
 		;;
 	*)
 		echo "$MSG"
@@ -54,11 +54,11 @@ fnc_model_config_guardar() {
 	case "$OPCIO_1" in
 	opcio1)
 		source "$DIR_MODEL/model_config"
-		fnc_model_config_guardar_opcio1 $@
+		fnc_model_config_guardar_opcio1 "$@"
 		;;
 	opcio2)
 		source "$DIR_MODEL/model_config"
-		fnc_model_config_guardar_opcio2 $@
+		fnc_model_config_guardar_opcio2 "$@"
 		;;
 	*)
 		echo "$MSG"
@@ -85,11 +85,11 @@ fnc_model_config_mostrar() {
 	case "$OPCIO_1" in
 	opcio1)
 		source "$DIR_MODEL/model_config"
-		fnc_model_config_mostrar_opcio1 $@
+		fnc_model_config_mostrar_opcio1 "$@"
 		;;
 	opcio2)
 		source "$DIR_MODEL/model_config"
-		fnc_model_config_mostrar_opcio2 $@
+		fnc_model_config_mostrar_opcio2 "$@"
 		;;
 	*)
 		echo "$MSG"
@@ -120,18 +120,18 @@ shift
 case "$OPCIO_1" in
 iniciar)
 	source "$DIR_MODEL/model_iniciar_aturar"
-	fnc_model_iniciar $@
+	fnc_model_iniciar "$@"
 	;;
 aturar)
 	source "$DIR_MODEL/model_iniciar_aturar"
-	fnc_model_aturar $@
+	fnc_model_aturar "$@"
 	;;
 configurar)
-	fnc_model_configurar $@
+	fnc_model_configurar "$@"
 	;;
 estat)
 	source "$DIR_MODEL/model_estat"
-	fnc_model_estat $@
+	fnc_model_estat "$@"
 	;;
 *)
 	echo "$MSG"

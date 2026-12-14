@@ -23,15 +23,15 @@ shift
 case "$OPCIO_1" in
 iniciar)
 	source "$DIR_ENRUTAR/enrutar_iniciar_aturar"
-	fnc_enrutar_iniciar $@
+	fnc_enrutar_iniciar "$@"
 	;;
 aturar)
 	source "$DIR_ENRUTAR/enrutar_iniciar_aturar"
-	fnc_enrutar_aturar $@
+	fnc_enrutar_aturar "$@"
 	;;
 estat)
 	source "$DIR_ENRUTAR/enrutar_estat"
-	fnc_enrutar_estat $@
+	fnc_enrutar_estat "$@"
 	;;
 *)
 	echo "$MSG"
