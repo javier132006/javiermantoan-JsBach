@@ -6,6 +6,8 @@ Herramienta para convertir un PC con Linux en un router y administrarlo desde un
 
 ## Instalación
 
+> Guía paso a paso para una máquina recién instalada: [INSTALACION_LIMPIA.md](INSTALACION_LIMPIA.md).
+
 ```bash
 git clone https://github.com/javier132006/javiermantoan-JsBach.git
 cd javiermantoan-JsBach
